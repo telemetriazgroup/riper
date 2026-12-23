@@ -1035,6 +1035,8 @@ const translations: Record<Language, Record<string, string>> = {
       'Flota, procesos, bitácora y observaciones como este usuario. Sesión iniciada por {{by}}.',
     'virtualize_block_superadmin': 'No se puede virtualizar una cuenta de superadministrador',
     'virtualize_block_inactive': 'La cuenta está inactiva',
+    'users_access_denied': 'Solo el superadministrador y el administrador pueden gestionar usuarios.',
+    'bitacora_query_select_device': 'Seleccione un equipo de su flota…',
 
     // Status
     'status_active': 'Activo',
@@ -2771,6 +2773,8 @@ const translations: Record<Language, Record<string, string>> = {
       'Fleet, processes, logs and observations as this user. Session started by {{by}}.',
     'virtualize_block_superadmin': 'Cannot virtualize a superadmin account',
     'virtualize_block_inactive': 'Account is inactive',
+    'users_access_denied': 'Only the super administrator and administrator can manage users.',
+    'bitacora_query_select_device': 'Select a device from your fleet…',
 
     // Status
     'status_active': 'Active',

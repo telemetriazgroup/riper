@@ -8,6 +8,7 @@ import { pool } from '../db.js';
 import { requireAdmin } from '../authMiddleware.js';
 import { normalizeUiPreferences, mergeUiPreferences, rawUiPreferences } from '../userUiPreferences.js';
 import { isUltraorganicsFleetEmail } from '../ultraorganicsFleet.js';
+import { peerUserIdsForScope, resolveFleetScope } from '../fleetScope.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UPLOAD_ROOT = path.join(__dirname, '..', '..', process.env.UPLOAD_DIR || 'uploads');
@@ -87,15 +88,32 @@ function rowToPublic(row) {
 
 export const usersRouter = express.Router();
 
-usersRouter.get('/', async (req, res) => {
+/** Listado de usuarios: solo superadmin y admin (no operador/visualizador). */
+usersRouter.get('/', requireAdmin, async (req, res) => {
   try {
+    if (isDemoFleetRestricted(req.user?.email) && req.user?.role !== 'superadmin') {
+      return res.status(403).json({ error: 'forbidden', message: 'user management not allowed for this account' });
+    }
     const { rows } = await pool.query(
       `SELECT id, name, email, role, company, active, is_superuser, photo_path, identificador, ui_preferences, created_at, updated_at
        FROM app_users
        WHERE deleted_at IS NULL
        ORDER BY created_at DESC`
     );
-    res.json({ data: rows.map(rowToPublic) });
+    let data = rows;
+    if (req.user?.role !== 'superadmin') {
+      const scope = await resolveFleetScope(req);
+      const peers = await peerUserIdsForScope(scope);
+      if (peers && peers.length) {
+        const set = new Set(peers.map(String));
+        data = rows.filter((r) => set.has(String(r.id)));
+      } else {
+        data = rows.filter((r) => String(r.id) === String(req.user.id));
+      }
+      // Admin de empresa no ve cuentas superadmin ajenas.
+      data = data.filter((r) => r.role !== 'superadmin' && !r.is_superuser);
+    }
+    res.json({ data: data.map(rowToPublic) });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: 'server_error', message: String(e.message) });
@@ -106,7 +124,7 @@ usersRouter.post('/', requireAdmin, async (req, res) => {
   if (isDemoFleetRestricted(req.user?.email)) {
     return res.status(403).json({ error: 'forbidden', message: 'user management not allowed for this account' });
   }
-  const { name, email, role, active = true, password, company, identificador } = req.body || {};
+  let { name, email, role, active = true, password, company, identificador } = req.body || {};
   const n = String(name || '').trim();
   const em = normalizeEmail(email);
   const pw = String(password || '');
@@ -122,9 +140,21 @@ usersRouter.post('/', requireAdmin, async (req, res) => {
   if (role === 'superadmin' && req.user.role !== 'superadmin') {
     return res.status(403).json({ error: 'forbidden', message: 'only superadmin can create superadmin' });
   }
-  const comp = normalizeCompany(company);
-  const iden =
+  let comp = normalizeCompany(company);
+  let iden =
     identificador != null && String(identificador).trim() !== '' ? String(identificador).trim() : null;
+  // Admin de empresa: fuerza misma empresa / identificador (no puede crear usuarios de otra flota).
+  if (req.user.role !== 'superadmin') {
+    const scope = await resolveFleetScope(req);
+    const me = await pool.query(
+      `SELECT company, identificador FROM app_users WHERE id = $1::uuid AND deleted_at IS NULL`,
+      [req.user.id]
+    );
+    const my = me.rows[0];
+    if (my?.identificador) iden = String(my.identificador).trim();
+    if (my?.company) comp = normalizeCompany(my.company);
+    if (scope.type === 'company' && scope.company) comp = normalizeCompany(scope.company);
+  }
   try {
     const hash = await bcrypt.hash(pw, 10);
     const { rows } = await pool.query(

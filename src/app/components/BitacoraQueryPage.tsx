@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ClipboardList, Download, Loader2, RefreshCw, Search } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/app/components/ui/Card';
 import { Button } from '@/app/components/ui/Button';
@@ -11,6 +11,9 @@ import {
 } from '@/app/lib/controlBitacoraApi';
 import { processActionLogEntriesFromBitacora } from '@/app/lib/controlProcessDisplay';
 import { isUnfilteredEthyleneViewer } from '@/app/lib/ethyleneDisplayPolicy';
+import { useDevices } from '@/app/hooks/useDevices';
+import { getStoredUser } from '@/app/lib/auth';
+import { resolveDeviceDisplayName } from '@/app/lib/deviceLocalNames';
 
 function toLocalInputValue(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -32,6 +35,12 @@ function localInputToIso(local: string): string {
 export const BitacoraQueryPage: React.FC = () => {
   const { t, formatDateTime, formatTemp } = useSettings();
   const defaults = useMemo(() => defaultRange(), []);
+  const { devices } = useDevices();
+  const isSuperAdmin = getStoredUser()?.role === 'superadmin';
+  const fleetDeviceIds = useMemo(
+    () => (devices || []).map((d) => String(d.id || '').trim()).filter(Boolean),
+    [devices]
+  );
   const [deviceId, setDeviceId] = useState('');
   const [fromLocal, setFromLocal] = useState(defaults.from);
   const [toLocal, setToLocal] = useState(defaults.to);
@@ -45,6 +54,10 @@ export const BitacoraQueryPage: React.FC = () => {
   const [searched, setSearched] = useState(false);
   const canToggleClientView = isUnfilteredEthyleneViewer();
   const [viewAsClient, setViewAsClient] = useState(!canToggleClientView);
+
+  useEffect(() => {
+    if (!deviceId && fleetDeviceIds.length === 1) setDeviceId(fleetDeviceIds[0]);
+  }, [fleetDeviceIds, deviceId]);
 
   const displayOpts = useMemo(() => {
     const asClient = !canToggleClientView || viewAsClient;
@@ -162,13 +175,40 @@ export const BitacoraQueryPage: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <label className="block text-sm">
               <span className="text-slate-600 font-medium">{t('bitacora_query_device')}</span>
-              <input
-                className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
-                value={deviceId}
-                onChange={(e) => setDeviceId(e.target.value)}
-                placeholder="IMEI / deviceId"
-                autoComplete="off"
-              />
+              {isSuperAdmin ? (
+                <input
+                  className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+                  value={deviceId}
+                  onChange={(e) => setDeviceId(e.target.value)}
+                  placeholder="IMEI / deviceId"
+                  list="bitacora-fleet-devices"
+                  autoComplete="off"
+                />
+              ) : (
+                <select
+                  className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm bg-white"
+                  value={deviceId}
+                  onChange={(e) => setDeviceId(e.target.value)}
+                >
+                  <option value="">{t('bitacora_query_select_device')}</option>
+                  {fleetDeviceIds.map((id) => {
+                    const d = devices?.find((x) => x.id === id);
+                    const label = d ? resolveDeviceDisplayName(d) : id;
+                    return (
+                      <option key={id} value={id}>
+                        {label} ({id})
+                      </option>
+                    );
+                  })}
+                </select>
+              )}
+              {isSuperAdmin && fleetDeviceIds.length > 0 ? (
+                <datalist id="bitacora-fleet-devices">
+                  {fleetDeviceIds.map((id) => (
+                    <option key={id} value={id} />
+                  ))}
+                </datalist>
+              ) : null}
             </label>
             <label className="block text-sm">
               <span className="text-slate-600 font-medium">{t('bitacora_query_from')}</span>

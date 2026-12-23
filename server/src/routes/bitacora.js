@@ -1,6 +1,6 @@
 import express from 'express';
 import { BITACORA_DEFAULT_HOURS, queryBitacora } from '../bitacora.js';
-import { isPinnedFleetDeviceId, isPinnedFleetDemoEmail } from '../demoFleetFilter.js';
+import { assertDeviceInFleetScope } from '../fleetScope.js';
 
 export const bitacoraRouter = express.Router();
 
@@ -14,9 +14,7 @@ bitacoraRouter.get('/', async (req, res) => {
     if (!deviceId) {
       return res.status(400).json({ error: 'validation', message: 'deviceId required' });
     }
-    if (isPinnedFleetDemoEmail(req.user?.email) && !isPinnedFleetDeviceId(req.user?.email, deviceId)) {
-      return res.status(403).json({ error: 'forbidden', message: 'device not in fleet scope' });
-    }
+    if (!(await assertDeviceInFleetScope(req, res, deviceId))) return;
 
     const hoursRaw = req.query.hours;
     const hours =
@@ -56,9 +54,7 @@ bitacoraRouter.get('/devices/:deviceId', async (req, res) => {
     if (!deviceId) {
       return res.status(400).json({ error: 'validation', message: 'deviceId required' });
     }
-    if (isPinnedFleetDemoEmail(req.user?.email) && !isPinnedFleetDeviceId(req.user?.email, deviceId)) {
-      return res.status(403).json({ error: 'forbidden', message: 'device not in fleet scope' });
-    }
+    if (!(await assertDeviceInFleetScope(req, res, deviceId))) return;
     const hours = req.query.hours != null ? Number(req.query.hours) : BITACORA_DEFAULT_HOURS;
     const result = await queryBitacora({
       deviceId,

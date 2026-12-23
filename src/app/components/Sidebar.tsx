@@ -21,6 +21,7 @@ import { Button } from './ui/Button';
 import { useSettings } from '@/app/contexts/SettingsContext';
 import { isGourmetSession } from '@/app/lib/gourmet';
 import { isFleetDemoSession, isUltraorganicsSession, isThermoKingSession, isGreenyardSession, isBraedtSession } from '@/app/lib/fleetDemo';
+import { canManageUsers } from '@/app/lib/permissions';
 
 interface SidebarProps {
   activeView: string;
@@ -54,7 +55,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onChangeView, isOp
     { id: 'alarms', label: t('tk_alarms_nav'), icon: AlertTriangle },
     { id: 'recipes', label: t('recipes'), icon: BookOpen },
     ...(!restrictedDemo ? [{ id: 'companies', label: t('nav_companies'), icon: Building2 }] : []),
-    ...(!restrictedDemo ? [{ id: 'users', label: t('users'), icon: Users }] : []),
+    ...(!restrictedDemo && canManageUsers()
+      ? [{ id: 'users', label: t('users'), icon: Users }]
+      : []),
     ...(isSuperAdmin ? [{ id: 'audit', label: t('audit'), icon: Shield }] : []),
     ...(isSuperAdmin ? [{ id: 'email-notifications', label: t('email_notifications'), icon: Mail }] : []),
     ...(!restrictedDemo ? [{ id: 'settings', label: t('settings'), icon: Settings }] : []),

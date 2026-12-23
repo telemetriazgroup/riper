@@ -2,7 +2,7 @@ import express from 'express';
 import { pool } from '../db.js';
 import { requireAdmin, requireSuperAdmin } from '../authMiddleware.js';
 import { writeAudit } from '../auditLog.js';
-import { isScopedRecipeDemoUser, scopedRecipeSql } from '../demoFleetFilter.js';
+import { recipeScopeClause, isScopedRecipeDemoUser } from '../fleetScope.js';
 
 export const recipesRouter = express.Router();
 
@@ -51,29 +51,20 @@ function parseIncludeArchived(req) {
   return v === true || v === 'true' || v === '1';
 }
 
-function recipeScopeSql(userIdParamIndex) {
-  return scopedRecipeSql(userIdParamIndex);
-}
-
 recipesRouter.get('/', async (req, res) => {
   try {
     const includeArchived = parseIncludeArchived(req);
     if (includeArchived && req.user?.role !== 'superadmin') {
       return res.status(403).json({ error: 'forbidden', message: 'includeArchived requires superadmin' });
     }
-    const scoped = isScopedRecipeDemoUser(req);
+    const scope = await recipeScopeClause(req, 2);
     const { rows } = await pool.query(
-      scoped
-        ? `SELECT id, name, name_en, fruit, fruit_en, description, description_en, phases, is_system, icon_key, custom_image_url, deleted_at, created_at, updated_at, created_by_user_id
-           FROM app_recipes
-           WHERE ($1::boolean = TRUE OR deleted_at IS NULL)
-             AND ${recipeScopeSql(2)}
-           ORDER BY deleted_at NULLS FIRST, is_system DESC, name ASC, updated_at DESC`
-        : `SELECT id, name, name_en, fruit, fruit_en, description, description_en, phases, is_system, icon_key, custom_image_url, deleted_at, created_at, updated_at, created_by_user_id
-           FROM app_recipes
-           WHERE ($1::boolean = TRUE OR deleted_at IS NULL)
-           ORDER BY deleted_at NULLS FIRST, is_system DESC, name ASC, updated_at DESC`,
-      scoped ? [includeArchived, req.user.id] : [includeArchived]
+      `SELECT id, name, name_en, fruit, fruit_en, description, description_en, phases, is_system, icon_key, custom_image_url, deleted_at, created_at, updated_at, created_by_user_id
+         FROM app_recipes
+        WHERE ($1::boolean = TRUE OR deleted_at IS NULL)
+          ${scope ? scope.sql : ''}
+        ORDER BY deleted_at NULLS FIRST, is_system DESC, name ASC, updated_at DESC`,
+      scope ? [includeArchived, ...scope.params] : [includeArchived]
     );
     res.json({ data: rows.map(rowToRecipe) });
   } catch (e) {

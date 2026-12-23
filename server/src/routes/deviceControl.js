@@ -6,10 +6,10 @@ import { canControlDevice } from '../deviceRegistry.js';
 import { requireSuperAdmin, requireSuperUser } from '../authMiddleware.js';
 import { maybeFinalizeDeviceControlDebounced } from '../autoFinalizeDueProcesses.js';
 import {
-  filterRowsByPinnedFleetDeviceIds,
-  isPinnedFleetDeviceId,
-  isPinnedFleetDemoEmail,
-} from '../demoFleetFilter.js';
+  assertDeviceInFleetScope,
+  filterControlOrProcessRows,
+  resolveFleetScope,
+} from '../fleetScope.js';
 import { isBraedtControlSuspended } from '../braedtFleet.js';
 import { gourmetLinkedDeviceIds } from '../gourmetFleet.js';
 import { syncControlSessionForTunnelBatch } from '../tunnelControlHistory.js';
@@ -65,9 +65,7 @@ deviceControlRouter.get('/active', async (req, res) => {
     if (!deviceId) {
       return res.status(400).json({ error: 'validation', message: 'deviceId required' });
     }
-    if (isPinnedFleetDemoEmail(req.user?.email) && !isPinnedFleetDeviceId(req.user?.email, deviceId)) {
-      return res.status(403).json({ error: 'forbidden', message: 'device not in fleet scope' });
-    }
+    if (!(await assertDeviceInFleetScope(req, res, deviceId))) return;
     const linkedIds = gourmetLinkedDeviceIds(deviceId);
     const ids = linkedIds.length ? linkedIds : [deviceId];
     /** Prioriza proceso de panel activo (no Manual); si no hay, Manual activo; si no, último Manual (<24 h). */
@@ -121,9 +119,7 @@ deviceControlRouter.post('/start', async (req, res) => {
   if (!deviceId) {
     return res.status(400).json({ error: 'validation', message: 'deviceId required' });
   }
-  if (isPinnedFleetDemoEmail(req.user?.email) && !isPinnedFleetDeviceId(req.user?.email, deviceId)) {
-    return res.status(403).json({ error: 'forbidden', message: 'device not in fleet scope' });
-  }
+  if (!(await assertDeviceInFleetScope(req, res, deviceId))) return;
   const auditLog = body.auditLog === true && processType === 'Manual';
   if (!['Homogenization', 'Ripening', 'Ventilation', 'Cooling', 'StopPlan', 'Manual'].includes(processType)) {
     return res.status(400).json({ error: 'validation', message: 'invalid processType' });
@@ -396,10 +392,13 @@ deviceControlRouter.get('/sessions', async (req, res) => {
          LIMIT 500`,
       [includeArchived]
     );
-    let data = rows;
-    if (isPinnedFleetDemoEmail(req.user?.email) && req.user?.role !== 'superadmin') {
-      data = filterRowsByPinnedFleetDeviceIds(req.user.email, rows, (r) => r.device_id);
-    }
+    const scope = await resolveFleetScope(req);
+    let data = await filterControlOrProcessRows(
+      rows,
+      (r) => r.device_id,
+      (r) => r.user_id,
+      scope
+    );
     data = data.map((row) => {
       const effective = row?.params ? effectiveSessionParams(row) : row?.params;
       if (wantFull) {

@@ -34,6 +34,7 @@ import {
   isGreenyardFleetEmail,
 } from '@/app/lib/fleetDemo';
 import { AccountVirtualizationBanner } from '@/app/components/AccountVirtualizationBanner';
+import { canManageUsers } from '@/app/lib/permissions';
 
 export default function App() {
   return (
@@ -89,6 +90,10 @@ function AppContent() {
     isGreenyardFleetEmail(session?.email);
 
   useEffect(() => {
+    if (activeView === 'users' && (!canManageUsers() || virtualizing)) {
+      setActiveView('dashboard');
+      return;
+    }
     if (!isRestrictedDemoUser && !virtualizing) return;
     if (
       activeView === 'users' ||
@@ -181,6 +186,13 @@ function AppContent() {
       case 'control-sessions':
         return <DeviceControlAdmin />;
       case 'users':
+        if (!canManageUsers() || virtualizing) {
+          return (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-8 text-center text-amber-950">
+              <p className="font-medium">{t('users_access_denied')}</p>
+            </div>
+          );
+        }
         return <UsersList />;
       case 'profile':
         return <UserProfile onProfileUpdated={refreshSession} />;

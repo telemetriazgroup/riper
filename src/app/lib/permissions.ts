@@ -55,6 +55,12 @@ export function canManageCompanies(): boolean {
   return canEditRecipesAndCatalog();
 }
 
+/** Gestión de usuarios: solo superadmin y administrador. */
+export function canManageUsers(): boolean {
+  const r = getAppRole();
+  return r === 'admin' || r === 'superadmin';
+}
+
 /** Ver las 5 máquinas del túnel (solo superadmin / admin fuera de cuenta Gourmet). */
 export function canViewGourmetTunnelUnitDevices(): boolean {
   if (isGourmetSession()) return false;

@@ -166,6 +166,42 @@ function superadminExtraEmpresaIdentificadores() {
   return ids;
 }
 
+/**
+ * Todos los identificadores de empresa asignados a usuarios activos + defaults de flota.
+ * Así el superadmin ve los equipos de cada cuenta, no solo los IDs hardcodeados en env.
+ */
+async function superadminAllEmpresaIdentificadoresFromUsers() {
+  const ids = new Set();
+  const add = (v) => {
+    const s = String(v || '').trim();
+    if (s && s.toUpperCase() !== 'NONE' && s !== '0') ids.add(s);
+  };
+  add(superadminWideEmpresaIdentificador());
+  add(superadminPinnedEmpresaIdentificador());
+  add(superadminGreenyardEmpresaIdentificador());
+  add(superadminEmpresa5001Identificador());
+  for (const x of superadminExtraEmpresaIdentificadores()) add(x);
+  for (const x of ultraorganicsUpstreamIdentificadores()) add(x);
+  add(thermoKingEmpresaIdentificador());
+  add(gourmetTradingEmpresaIdentificador());
+  add(greenyardEmpresaIdentificador());
+  add(braedtEmpresaIdentificador());
+  try {
+    const { rows } = await pool.query(
+      `SELECT DISTINCT trim(identificador) AS ident
+         FROM app_users
+        WHERE deleted_at IS NULL
+          AND active IS TRUE
+          AND identificador IS NOT NULL
+          AND trim(identificador) <> ''`
+    );
+    for (const r of rows) add(r.ident);
+  } catch (e) {
+    console.warn('[madurador] superadmin user identificadores', e.message);
+  }
+  return [...ids];
+}
+
 /** Misma regla que el front (`fleetDemo`): recepción/operación/calidad/*.ultraorganics@riper.local */
 // isUltraorganicsFleetEmail from ultraorganicsFleet.js
 
@@ -314,72 +350,38 @@ maduradorRouter.get('/dispositivos', async (req, res) => {
     const base = (process.env.MADURADOR_API_BASE || 'http://161.132.53.51:9051').replace(/\/$/, '');
     const ctrl = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(25000) : undefined;
     const email = String(req.user?.email || '').toLowerCase();
-    /** JWT superadmin: merge lista empresa “ancha” (2001 por defecto) + empresa pin (3001) con IMEI concreto. */
+    /** JWT superadmin: fusión de todos los identificadores de usuarios + defaults env. */
     const jwtSuperadmin = req.user?.role === 'superadmin';
 
     if (jwtSuperadmin) {
-      const wideId = superadminWideEmpresaIdentificador();
-      const pinEmpresaId = superadminPinnedEmpresaIdentificador();
-      const pinImei = superadminPinnedDeviceImei();
-
-    const listWide = await fetchMaduradorDispositivosList(base, wideId, ctrl);
-    if (listWide === null) {
-      console.error('[madurador] superadmin wide empresa upstream failed', wideId, '(continuing with partial merge)');
-    }
-
-    let listPinned = [];
-    if (pinEmpresaId !== wideId) {
-      const rawPin = await fetchMaduradorDispositivosList(base, pinEmpresaId, ctrl);
-      if (rawPin === null) {
-        console.error('[madurador] superadmin pinned empresa upstream failed', pinEmpresaId, '(continuing with partial merge)');
-      } else {
-        listPinned = pinImei ? filterRowsByImeiExact(rawPin, pinImei) : rawPin;
-      }
-    } else if (pinImei && listWide) {
-      listPinned = filterRowsByImeiExact(listWide, pinImei);
-    }
-
-    const mergedBase = mergeDispositivosRows(listWide ?? [], listPinned);
-
-      const gySuperId = superadminGreenyardEmpresaIdentificador();
-      let merged = mergedBase;
-      const superadminExtraIds = new Set([wideId, pinEmpresaId].filter(Boolean));
-      if (gySuperId) {
-        const listGy = await fetchMaduradorDispositivosList(base, gySuperId, ctrl);
-        if (listGy === null) {
-          console.error('[madurador] superadmin greenyard empresa upstream failed', gySuperId);
-        } else {
-          merged = mergeDispositivosRows(mergedBase, listGy);
-          superadminExtraIds.add(gySuperId);
+      /**
+       * Superadmin: fusión de TODAS las empresas de usuarios + defaults env.
+       * Lista completa por empresa (sin pin IMEI) para ver lo mismo que cada cuenta.
+       */
+      const empresaIds = await superadminAllEmpresaIdentificadoresFromUsers();
+      let merged = [];
+      let anyOk = false;
+      for (const empresaId of empresaIds) {
+        const list = await fetchMaduradorDispositivosList(base, empresaId, ctrl);
+        if (list === null) {
+          console.error(
+            '[madurador] superadmin empresa upstream failed',
+            empresaId,
+            '(continuing with partial merge)'
+          );
+          continue;
         }
+        anyOk = true;
+        merged = mergeDispositivosRows(merged, list);
       }
 
-      const id5001 = superadminEmpresa5001Identificador();
-      if (id5001 && !superadminExtraIds.has(id5001)) {
-        const list5001 = await fetchMaduradorDispositivosList(base, id5001, ctrl);
-        if (list5001 === null) {
-          console.error('[madurador] superadmin empresa 5001 upstream failed', id5001);
-        } else {
-          merged = mergeDispositivosRows(merged, list5001);
-          superadminExtraIds.add(id5001);
-        }
-      }
-
-      for (const extraId of superadminExtraEmpresaIdentificadores()) {
-        if (superadminExtraIds.has(extraId)) continue;
-        const listExtra = await fetchMaduradorDispositivosList(base, extraId, ctrl);
-        if (listExtra === null) {
-          console.error('[madurador] superadmin empresa extra upstream failed', extraId);
-        } else {
-          merged = mergeDispositivosRows(merged, listExtra);
-          superadminExtraIds.add(extraId);
-        }
-      }
-
-      if (!merged.length && listWide === null) {
+      if (!merged.length && !anyOk) {
         return jsonDispositivosDegraded(res, { fleetKey: 'superadmin' }, 'upstream superadmin all failed');
       }
-      return jsonDispositivos(res, merged, { fleetKey: 'superadmin' });
+      return jsonDispositivos(res, merged, {
+        fleetKey: 'superadmin',
+        empresaIdentificadores: empresaIds,
+      });
     }
 
     if (isDemoMaduradorFleetEmail(email)) {

@@ -10,10 +10,11 @@ import { writeAudit } from '../auditLog.js';
 import { fireEmailNotification } from '../emailNotifications.js';
 import { maybeFinalizeRipeningDebounced } from '../autoFinalizeDueProcesses.js';
 import {
-  filterRowsByPinnedFleetDeviceIds,
-  isPinnedFleetDeviceId,
-  isPinnedFleetDemoEmail,
-} from '../demoFleetFilter.js';
+  assertDeviceInFleetScope,
+  filterControlOrProcessRows,
+  resolveFleetScope,
+  deviceIdInFleetScope,
+} from '../fleetScope.js';
 import { isBraedtControlSuspended } from '../braedtFleet.js';
 import { gourmetLinkedDeviceIds } from '../gourmetFleet.js';
 import { cancelActiveControlSessionsForDevice, kickTrackingControlForProcess } from '../ripeningTrackingControl.js';
@@ -139,7 +140,29 @@ async function fetchProcessById(rawId, res, req = null) {
     res.status(404).json({ error: 'not_found', message: 'process not found' });
     return null;
   }
-  return rows[0];
+  const row = rows[0];
+  if (req?.user && req.user.role !== 'superadmin') {
+    const scope = await resolveFleetScope(req);
+    const deviceId = String((row.payload || {}).deviceId || '').trim();
+    if (scope.type === 'pinned' || scope.type === 'ident') {
+      if (!deviceIdInFleetScope(deviceId, scope)) {
+        res.status(403).json({ error: 'forbidden', message: 'process not in fleet scope' });
+        return null;
+      }
+    } else if (scope.type === 'company' || scope.type === 'self') {
+      const filtered = await filterControlOrProcessRows(
+        [row],
+        (r) => (r.payload || {}).deviceId,
+        (r) => r.user_id,
+        scope
+      );
+      if (!filtered.length) {
+        res.status(403).json({ error: 'forbidden', message: 'process not in fleet scope' });
+        return null;
+      }
+    }
+  }
+  return row;
 }
 
 async function getProcessRowFromReq(req, res) {
@@ -288,9 +311,7 @@ ripeningProcessesRouter.get('/active-for-device', async (req, res) => {
   if (!deviceId) {
     return res.status(400).json({ error: 'validation', message: 'deviceId query required' });
   }
-  if (isPinnedFleetDemoEmail(req.user?.email) && !isPinnedFleetDeviceId(req.user?.email, deviceId)) {
-    return res.status(403).json({ error: 'forbidden', message: 'device not in fleet scope' });
-  }
+  if (!(await assertDeviceInFleetScope(req, res, deviceId))) return;
   try {
     const linkedIds = gourmetLinkedDeviceIds(deviceId);
     const { rows } = await pool.query(
@@ -347,10 +368,13 @@ ripeningProcessesRouter.get('/', async (req, res) => {
         ORDER BY deleted_at NULLS FIRST, created_at DESC`,
       [includeArchived]
     );
-    let data = rows;
-    if (isPinnedFleetDemoEmail(req.user?.email) && req.user?.role !== 'superadmin') {
-      data = filterRowsByPinnedFleetDeviceIds(req.user.email, rows, (r) => (r.payload || {}).deviceId);
-    }
+    const scope = await resolveFleetScope(req);
+    const data = await filterControlOrProcessRows(
+      rows,
+      (r) => (r.payload || {}).deviceId,
+      (r) => r.user_id,
+      scope
+    );
     res.json({ data });
   } catch (e) {
     console.error(e);
@@ -436,9 +460,12 @@ ripeningProcessesRouter.post(
     }
     const replaceActive = data.replaceActiveProcess === true;
     const deviceId = String(data.deviceId || '').trim();
-    if (isPinnedFleetDemoEmail(req.user?.email) && deviceId && !isPinnedFleetDeviceId(req.user?.email, deviceId)) {
-      cleanupStaging();
-      return res.status(403).json({ error: 'forbidden', message: 'device not in fleet scope' });
+    if (deviceId) {
+      const scopeOk = await assertDeviceInFleetScope(req, res, deviceId);
+      if (!scopeOk) {
+        cleanupStaging();
+        return;
+      }
     }
     if (isBraedtControlSuspended(req.user?.email)) {
       cleanupStaging();
