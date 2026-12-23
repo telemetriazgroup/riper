@@ -284,6 +284,23 @@ CREATE TABLE IF NOT EXISTS app_device_ethylene_config (
 CREATE INDEX IF NOT EXISTS idx_app_device_ethylene_config_updated ON app_device_ethylene_config (updated_at DESC);
 `;
 
+/** Canal de control por dispositivo: estándar (Túnel/TermoKing) o RS485 API perfil 9918. */
+const SQL_DEVICE_CONTROL_CHANNEL = `
+CREATE TABLE IF NOT EXISTS app_device_control_channel (
+  device_id TEXT PRIMARY KEY,
+  channel TEXT NOT NULL DEFAULT 'standard'
+    CHECK (channel IN ('standard', 'rs485_madurador')),
+  api_base TEXT NULL,
+  bus_dir TEXT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by UUID REFERENCES app_users(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_app_device_control_channel_channel
+  ON app_device_control_channel (channel);
+CREATE INDEX IF NOT EXISTS idx_app_device_control_channel_updated
+  ON app_device_control_channel (updated_at DESC);
+`;
+
 /** Bitácora de control (separada de params JSONB de sesión). */
 const SQL_CONTROL_BITACORA = `
 CREATE TABLE IF NOT EXISTS app_control_bitacora (
@@ -438,6 +455,7 @@ export async function runMigrate() {
     await client.query(SQL_EMAIL_NOTIFICATIONS);
     await client.query(SQL_CONTROL_AUTOMATION_CONFIG);
     await client.query(SQL_DEVICE_ETHYLENE_CONFIG);
+    await client.query(SQL_DEVICE_CONTROL_CHANNEL);
     await client.query(SQL_CONTROL_BITACORA);
     await client.query(SQL_DEVICE_REGISTRY);
     await client.query(SQL_ETHYLENE_INSTALLATIONS);

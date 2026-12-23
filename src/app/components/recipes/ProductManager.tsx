@@ -108,7 +108,7 @@ export function ProductManager({ products, onChanged, isSuperAdmin = false }: Pr
               {t('products_empty')}
             </p>
           ) : (
-            <ul className="divide-y divide-border border border-border rounded-lg overflow-hidden">
+            <ul className="divide-y divide-border border border-border rounded-lg overflow-y-auto max-h-[9.75rem] overscroll-contain">
               {products.map((p) => {
                 const archived = p.archived === true || Boolean(p.archived_at);
                 return (

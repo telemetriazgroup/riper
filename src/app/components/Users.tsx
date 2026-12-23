@@ -19,7 +19,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/app/components/ui/alert-dialog';
-import { Plus, Mail, Shield, Loader2, Trash2, Building2, Camera, X, KeyRound, Eye } from 'lucide-react';
+import { Plus, Mail, Shield, Loader2, Trash2, Building2, Camera, X, KeyRound, Eye, UsersRound } from 'lucide-react';
 import { useSettings } from '@/app/contexts/SettingsContext';
 import {
   fetchUsers,
@@ -27,12 +27,14 @@ import {
   updateUser,
   deleteUser,
   uploadUserAvatar,
+  seedTeamUsers,
   type AppUser,
   type UserRole,
 } from '@/app/lib/usersApi';
 import { getStoredUser, startAccountVirtualization, isVirtualizingAccount } from '@/app/lib/auth';
 import { toast } from 'sonner';
 import { UserAvatar } from '@/app/components/UserAvatar';
+import { canManageUsers } from '@/app/lib/permissions';
 
 const inputClass =
   'flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50';
@@ -64,7 +66,9 @@ export const UsersList: React.FC = () => {
   const canManageSuperadmin = current?.role === 'superadmin' || current?.is_superuser;
   const isSuperAdmin =
     (current?.role === 'superadmin' || Boolean(current?.is_superuser)) && !isVirtualizingAccount(current);
+  const isCompanyAdmin = canManageUsers() && current?.role === 'admin';
   const [virtualizingId, setVirtualizingId] = useState<string | null>(null);
+  const [seedingTeam, setSeedingTeam] = useState(false);
 
   const enterAccount = async (u: AppUser) => {
     if (!isSuperAdmin) return;
@@ -265,14 +269,60 @@ export const UsersList: React.FC = () => {
     }
   };
 
+  const handleSeedTeam = async () => {
+    setSeedingTeam(true);
+    try {
+      const team = await seedTeamUsers('Cambiar123');
+      const n = team.created?.length ?? 0;
+      if (n > 0) {
+        toast.success(
+          t('users_seed_team_ok', {
+            n: String(n),
+            password: team.default_password || 'Cambiar123',
+          })
+        );
+      } else {
+        toast.message(t('users_seed_team_none'));
+      }
+      await load();
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSeedingTeam(false);
+    }
+  };
+
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
-      <div className="flex justify-between items-center">
-        <h2 className="text-2xl font-bold text-gray-800">{t('user_management')}</h2>
-        <Button type="button" onClick={openCreate}>
-          <Plus className="h-4 w-4 mr-2" />
-          {t('new_user')}
-        </Button>
+      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-3">
+        <div>
+          <h2 className="text-2xl font-bold text-gray-800">{t('user_management')}</h2>
+          {(isCompanyAdmin || isSuperAdmin) && (
+            <p className="text-sm text-muted-foreground mt-1 max-w-xl">{t('users_share_hint')}</p>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2 shrink-0">
+          {current?.role === 'admin' && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={seedingTeam}
+              onClick={() => void handleSeedTeam()}
+              title={t('users_seed_team_title')}
+            >
+              {seedingTeam ? (
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              ) : (
+                <UsersRound className="h-4 w-4 mr-2" />
+              )}
+              {t('users_seed_team')}
+            </Button>
+          )}
+          <Button type="button" onClick={openCreate}>
+            <Plus className="h-4 w-4 mr-2" />
+            {t('new_user')}
+          </Button>
+        </div>
       </div>
 
       <Card>

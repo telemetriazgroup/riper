@@ -14,6 +14,7 @@ import {
   Mail,
   AlertTriangle,
   ClipboardList,
+  Radio,
 } from 'lucide-react';
 import { getStoredUser, isVirtualizingAccount } from '@/app/lib/auth';
 import { cn } from '@/app/lib/utils';
@@ -36,8 +37,8 @@ const ZTRACK_LOGO_SRC = `${import.meta.env.BASE_URL}ztrack-logo.png`;
 export const Sidebar: React.FC<SidebarProps> = ({ activeView, onChangeView, isOpen, onClose, onLogout }) => {
   const { t } = useSettings();
   const virtualizing = isVirtualizingAccount();
+  /** Flotas demo pin: sin empresas/ajustes globales. Virtualizar no oculta menú del rol destino. */
   const restrictedDemo =
-    virtualizing ||
     isGourmetSession() ||
     isFleetDemoSession() ||
     isUltraorganicsSession() ||
@@ -45,6 +46,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onChangeView, isOp
     isGreenyardSession() ||
     isBraedtSession();
   const isSuperAdmin = getStoredUser()?.role === 'superadmin' && !virtualizing;
+  const showUsersNav = canManageUsers() && !restrictedDemo;
 
   const menuItems = [
     { id: 'dashboard', label: t('dashboard'), icon: LayoutDashboard },
@@ -54,13 +56,18 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onChangeView, isOp
     { id: 'bitacora', label: t('bitacora_nav'), icon: ClipboardList },
     { id: 'alarms', label: t('tk_alarms_nav'), icon: AlertTriangle },
     { id: 'recipes', label: t('recipes'), icon: BookOpen },
-    ...(!restrictedDemo ? [{ id: 'companies', label: t('nav_companies'), icon: Building2 }] : []),
-    ...(!restrictedDemo && canManageUsers()
-      ? [{ id: 'users', label: t('users'), icon: Users }]
+    ...(!restrictedDemo && !virtualizing
+      ? [{ id: 'companies', label: t('nav_companies'), icon: Building2 }]
       : []),
+    ...(showUsersNav ? [{ id: 'users', label: t('users'), icon: Users }] : []),
     ...(isSuperAdmin ? [{ id: 'audit', label: t('audit'), icon: Shield }] : []),
     ...(isSuperAdmin ? [{ id: 'email-notifications', label: t('email_notifications'), icon: Mail }] : []),
-    ...(!restrictedDemo ? [{ id: 'settings', label: t('settings'), icon: Settings }] : []),
+    ...(isSuperAdmin
+      ? [{ id: 'control-channels', label: t('control_channels_nav'), icon: Radio }]
+      : []),
+    ...(!restrictedDemo && !virtualizing
+      ? [{ id: 'settings', label: t('settings'), icon: Settings }]
+      : []),
     { id: 'manual', label: t('help'), icon: HelpCircle },
   ];
 

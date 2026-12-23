@@ -82,6 +82,32 @@ const translations: Record<Language, Record<string, string>> = {
     'audit_load_error': 'No se pudieron cargar los registros de auditoría.',
     'audit_access_denied': 'Solo el super administrador puede acceder a Auditoría.',
     'email_notifications': 'Correos',
+    'control_channels_nav': 'Modos de control',
+    'control_channel_title': 'Modos de control por dispositivo',
+    'control_channel_subtitle':
+      'Elija cómo se envían los comandos: forma estándar (Túnel/TermoKing) o API RS485 del perfil 9918.',
+    'control_channel_access_denied': 'Solo el superadministrador puede configurar modos de control.',
+    'control_channel_devices': 'Dispositivos',
+    'control_channel_search': 'Buscar IMEI, nombre o empresa…',
+    'control_channel_filter_all': 'Todos los modos',
+    'control_channel_standard': 'Estándar (Túnel / TermoKing)',
+    'control_channel_rs485': 'RS485 Madurador (API 9918)',
+    'control_channel_add_imei': 'Agregar IMEI',
+    'control_channel_add': 'Agregar',
+    'control_channel_device_required': 'Indique el IMEI del dispositivo.',
+    'control_channel_default_api': 'API RS485 por defecto',
+    'control_channel_empty': 'No hay dispositivos en el registro. Agregue un IMEI manualmente.',
+    'control_channel_no_meta': 'Sin nombre / empresa',
+    'control_channel_last_seen': 'Última vista',
+    'control_channel_mode': 'Modo de envío',
+    'control_channel_bus_dir': 'Dir RS485 (opcional)',
+    'control_channel_api_base': 'API base (opcional)',
+    'control_channel_saved': 'Modo de control guardado.',
+    'control_channel_equiv_title': 'Equivalencias de comando',
+    'control_channel_equiv_hint':
+      'Cuando un equipo usa RS485, el mismo proceso de control traduce tipo/dato a órdenes de la API 9918.',
+    'control_channel_equiv_name': 'Nombre',
+    'control_channel_equiv_notes': 'Notas',
     'email_notifications_title': 'Notificaciones por correo',
     'email_notifications_subtitle':
       'Vincule una cuenta Gmail (correo + contraseña de aplicación) y defina grupos de destinatarios por dispositivo (IMEI) para alertas de proceso y suministro de etileno.',
@@ -1036,6 +1062,13 @@ const translations: Record<Language, Record<string, string>> = {
     'virtualize_block_superadmin': 'No se puede virtualizar una cuenta de superadministrador',
     'virtualize_block_inactive': 'La cuenta está inactiva',
     'users_access_denied': 'Solo el superadministrador y el administrador pueden gestionar usuarios.',
+    'users_share_hint':
+      'Puede crear usuarios (operador / visualizador) para compartir la flota y los procesos de su empresa. Use «3 usuarios base» para generar operador, visualizador y calidad; luego agregue más si lo necesita.',
+    'users_seed_team': '3 usuarios base',
+    'users_seed_team_title': 'Crear operador, visualizador y calidad (misma empresa)',
+    'users_seed_team_ok':
+      'Se crearon {{n}} usuarios. Contraseña temporal: {{password}} (cámbiela al iniciar sesión).',
+    'users_seed_team_none': 'Los 3 usuarios base ya existían para esta cuenta.',
     'bitacora_query_select_device': 'Seleccione un equipo de su flota…',
 
     // Status
@@ -1822,6 +1855,32 @@ const translations: Record<Language, Record<string, string>> = {
     'audit_load_error': 'Could not load audit entries.',
     'audit_access_denied': 'Only the super administrator can access Audit.',
     'email_notifications': 'Email',
+    'control_channels_nav': 'Control modes',
+    'control_channel_title': 'Per-device control modes',
+    'control_channel_subtitle':
+      'Choose how commands are sent: standard (Tunnel/TermoKing) or RS485 API from profile 9918.',
+    'control_channel_access_denied': 'Only the super administrator can configure control modes.',
+    'control_channel_devices': 'Devices',
+    'control_channel_search': 'Search IMEI, name or company…',
+    'control_channel_filter_all': 'All modes',
+    'control_channel_standard': 'Standard (Tunnel / TermoKing)',
+    'control_channel_rs485': 'RS485 Madurador (API 9918)',
+    'control_channel_add_imei': 'Add IMEI',
+    'control_channel_add': 'Add',
+    'control_channel_device_required': 'Enter the device IMEI.',
+    'control_channel_default_api': 'Default RS485 API',
+    'control_channel_empty': 'No devices in the registry. Add an IMEI manually.',
+    'control_channel_no_meta': 'No name / company',
+    'control_channel_last_seen': 'Last seen',
+    'control_channel_mode': 'Send mode',
+    'control_channel_bus_dir': 'RS485 dir (optional)',
+    'control_channel_api_base': 'API base (optional)',
+    'control_channel_saved': 'Control mode saved.',
+    'control_channel_equiv_title': 'Command equivalences',
+    'control_channel_equiv_hint':
+      'When a unit uses RS485, the same control process maps tipo/dato to profile 9918 orders.',
+    'control_channel_equiv_name': 'Name',
+    'control_channel_equiv_notes': 'Notes',
     'email_notifications_title': 'Email notifications',
     'email_notifications_subtitle':
       'Link a Gmail account (email + app password) and define recipient groups per device (IMEI) for process and ethylene supply alerts.',
@@ -2774,6 +2833,13 @@ const translations: Record<Language, Record<string, string>> = {
     'virtualize_block_superadmin': 'Cannot virtualize a superadmin account',
     'virtualize_block_inactive': 'Account is inactive',
     'users_access_denied': 'Only the super administrator and administrator can manage users.',
+    'users_share_hint':
+      'You can create users (operator / viewer) to share your company fleet and processes. Use “3 base users” to create operator, viewer and quality; then add more as needed.',
+    'users_seed_team': '3 base users',
+    'users_seed_team_title': 'Create operator, viewer and quality (same company)',
+    'users_seed_team_ok':
+      'Created {{n}} users. Temporary password: {{password}} (change it on first login).',
+    'users_seed_team_none': 'The 3 base users already exist for this account.',
     'bitacora_query_select_device': 'Select a device from your fleet…',
 
     // Status

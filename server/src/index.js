@@ -37,6 +37,7 @@ import { controlLogicRouter } from './routes/controlLogic.js';
 import { emailNotificationsRouter } from './routes/emailNotifications.js';
 import { controlAutomationRouter } from './routes/controlAutomation.js';
 import { deviceEthyleneConfigRouter } from './routes/deviceEthyleneConfig.js';
+import { deviceControlChannelRouter } from './routes/deviceControlChannel.js';
 import { ethyleneInstallationsRouter } from './routes/ethyleneInstallations.js';
 import { resumeActiveInstallationTests } from './ethyleneInstallation.js';
 import {
@@ -112,6 +113,7 @@ async function main() {
   app.use('/api/v1/email-notifications', authMiddleware, emailNotificationsRouter);
   app.use('/api/v1/control-automation', authMiddleware, controlAutomationRouter);
   app.use('/api/v1/device-ethylene-config', authMiddleware, deviceEthyleneConfigRouter);
+  app.use('/api/v1/device-control-channel', authMiddleware, deviceControlChannelRouter);
   app.use('/api/v1/ethylene-installations', authMiddleware, ethyleneInstallationsRouter);
 
   app.use((err, _req, res, _next) => {

@@ -27,9 +27,15 @@ export function formatTunnelDato(tipo, dato) {
  * @param {number|string} dato
  */
 export async function sendTunnelControlCommand(imei, tipo, dato) {
-  const base = maduradorApiBase();
   const id = String(imei || '').trim();
   if (!id) throw new Error('imei required');
+
+  // Canal RS485 (API 9918) si el superadmin lo configuró para este IMEI.
+  const { maybeSendViaRs485 } = await import('./rs485MaduradorClient.js');
+  const viaRs485 = await maybeSendViaRs485(id, tipo, dato);
+  if (viaRs485) return viaRs485;
+
+  const base = maduradorApiBase();
 
   // Dynamic import evita ciclo: tunnelCommandTelemetry → tunelControlClient.
   const { assertLiveTelemetryForCommand } = await import('./commandTelemetryGate.js');

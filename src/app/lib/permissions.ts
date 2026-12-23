@@ -95,3 +95,8 @@ export function canManageControlAutomation(): boolean {
 export function canManageDeviceEthyleneConfig(): boolean {
   return getAppRole() === 'superadmin';
 }
+
+/** Canal de control por dispositivo: estándar vs RS485 API 9918 (solo superadmin). */
+export function canManageDeviceControlChannel(): boolean {
+  return getAppRole() === 'superadmin';
+}

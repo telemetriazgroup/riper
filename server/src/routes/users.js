@@ -120,11 +120,62 @@ usersRouter.get('/', requireAdmin, async (req, res) => {
   }
 });
 
+function emailLocalPart(email) {
+  const e = normalizeEmail(email);
+  const at = e.indexOf('@');
+  return at > 0 ? e.slice(0, at) : e;
+}
+
+function emailDomain(email) {
+  const e = normalizeEmail(email);
+  const at = e.indexOf('@');
+  return at > 0 ? e.slice(at + 1) : 'riper.local';
+}
+
+/**
+ * 3 usuarios base para compartir cuenta del admin: operador, visualizador, calidad.
+ * Misma empresa / identificador. No duplica si el email ya existe.
+ */
+async function seedDefaultTeamUsers({ adminEmail, company, identificador, password }) {
+  const local = emailLocalPart(adminEmail);
+  const domain = emailDomain(adminEmail);
+  const pw = String(password || 'Cambiar123').trim();
+  const hash = await bcrypt.hash(pw.length >= 6 ? pw : 'Cambiar123', 10);
+  const comp = normalizeCompany(company);
+  const iden = identificador != null && String(identificador).trim() !== '' ? String(identificador).trim() : null;
+  const templates = [
+    { suffix: 'operador', name: 'Operador', role: 'operator' },
+    { suffix: 'visualizador', name: 'Visualizador', role: 'viewer' },
+    { suffix: 'calidad', name: 'Calidad', role: 'viewer' },
+  ];
+  const created = [];
+  const skipped = [];
+  for (const tpl of templates) {
+    const em = normalizeEmail(`${local}.${tpl.suffix}@${domain}`);
+    try {
+      const { rows } = await pool.query(
+        `INSERT INTO app_users (name, email, role, password_hash, company, active, is_superuser, identificador)
+         VALUES ($1, $2, $3, $4, $5, TRUE, FALSE, $6)
+         RETURNING id, name, email, role, company, active, is_superuser, photo_path, identificador, ui_preferences, created_at, updated_at`,
+        [`${tpl.name} (${comp})`, em, tpl.role, hash, comp, iden]
+      );
+      created.push({ ...rowToPublic(rows[0]), temporary_password: pw.length >= 6 ? pw : 'Cambiar123' });
+    } catch (e) {
+      if (e.code === '23505') {
+        skipped.push({ email: em, reason: 'exists' });
+        continue;
+      }
+      throw e;
+    }
+  }
+  return { created, skipped, default_password: pw.length >= 6 ? pw : 'Cambiar123' };
+}
+
 usersRouter.post('/', requireAdmin, async (req, res) => {
   if (isDemoFleetRestricted(req.user?.email)) {
     return res.status(403).json({ error: 'forbidden', message: 'user management not allowed for this account' });
   }
-  let { name, email, role, active = true, password, company, identificador } = req.body || {};
+  let { name, email, role, active = true, password, company, identificador, seedTeam } = req.body || {};
   const n = String(name || '').trim();
   const em = normalizeEmail(email);
   const pw = String(password || '');
@@ -138,6 +189,10 @@ usersRouter.post('/', requireAdmin, async (req, res) => {
     return res.status(400).json({ error: 'validation', message: 'invalid role' });
   }
   if (role === 'superadmin' && req.user.role !== 'superadmin') {
+    return res.status(403).json({ error: 'forbidden', message: 'only superadmin can create superadmin' });
+  }
+  // Solo admin/superadmin pueden crear roles con privilegios; operador/viewer no llegan aquí.
+  if (req.user.role === 'admin' && role === 'superadmin') {
     return res.status(403).json({ error: 'forbidden', message: 'only superadmin can create superadmin' });
   }
   let comp = normalizeCompany(company);
@@ -163,11 +218,61 @@ usersRouter.post('/', requireAdmin, async (req, res) => {
        RETURNING id, name, email, role, company, active, is_superuser, photo_path, identificador, ui_preferences, created_at, updated_at`,
       [n, em, role, hash, comp, Boolean(active), role === 'superadmin', iden]
     );
-    res.status(201).json({ data: rowToPublic(rows[0]) });
+    const created = rowToPublic(rows[0]);
+    let team = null;
+    /** Al crear un admin: opcionalmente (default sí) genera 3 usuarios para compartir la flota. */
+    const wantSeed =
+      role === 'admin' &&
+      (seedTeam === true || seedTeam === 'true' || seedTeam === 1 || seedTeam == null);
+    if (wantSeed && req.user.role === 'superadmin') {
+      try {
+        team = await seedDefaultTeamUsers({
+          adminEmail: em,
+          company: comp,
+          identificador: iden,
+          password: pw,
+        });
+      } catch (e) {
+        console.warn('[users] seed team after admin create', e.message);
+      }
+    }
+    res.status(201).json({ data: created, ...(team ? { team } : {}) });
   } catch (e) {
     if (e.code === '23505') {
       return res.status(409).json({ error: 'duplicate_email', message: 'email already exists' });
     }
+    console.error(e);
+    res.status(500).json({ error: 'server_error', message: String(e.message) });
+  }
+});
+
+/**
+ * Admin (o superadmin virtualizando): crear los 3 usuarios base de su empresa si faltan.
+ * POST /api/v1/users/seed-team  { password?: string }
+ */
+usersRouter.post('/seed-team', requireAdmin, async (req, res) => {
+  if (isDemoFleetRestricted(req.user?.email) && req.user?.role !== 'superadmin') {
+    return res.status(403).json({ error: 'forbidden', message: 'user management not allowed for this account' });
+  }
+  try {
+    const meQ = await pool.query(
+      `SELECT id, email, company, identificador, role FROM app_users WHERE id = $1::uuid AND deleted_at IS NULL`,
+      [req.user.id]
+    );
+    const me = meQ.rows[0];
+    if (!me) return res.status(401).json({ error: 'unauthorized' });
+    if (me.role !== 'admin' && me.role !== 'superadmin') {
+      return res.status(403).json({ error: 'forbidden', message: 'admin required' });
+    }
+    const pw = String(req.body?.password || 'Cambiar123').trim();
+    const team = await seedDefaultTeamUsers({
+      adminEmail: me.email,
+      company: me.company,
+      identificador: me.identificador,
+      password: pw,
+    });
+    res.status(201).json({ data: team });
+  } catch (e) {
     console.error(e);
     res.status(500).json({ error: 'server_error', message: String(e.message) });
   }

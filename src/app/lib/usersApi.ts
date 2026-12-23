@@ -68,6 +68,8 @@ export async function createUser(payload: {
   company?: string;
   active?: boolean;
   identificador?: string | null;
+  /** Al crear admin (superadmin): generar 3 usuarios base. Default true en API. */
+  seedTeam?: boolean;
 }): Promise<AppUser> {
   const res = await fetch(usersBase(), {
     method: 'POST',
@@ -75,6 +77,23 @@ export async function createUser(payload: {
     body: JSON.stringify(payload),
   });
   const json = await handle<{ data: AppUser }>(res);
+  return json.data;
+}
+
+export type SeedTeamResult = {
+  created: Array<AppUser & { temporary_password?: string }>;
+  skipped: Array<{ email: string; reason: string }>;
+  default_password: string;
+};
+
+/** Crea operador + visualizador + calidad para la empresa del admin actual. */
+export async function seedTeamUsers(password?: string): Promise<SeedTeamResult> {
+  const res = await fetch(`${usersBase()}/seed-team`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(password ? { password } : {}),
+  });
+  const json = await handle<{ data: SeedTeamResult }>(res);
   return json.data;
 }
 

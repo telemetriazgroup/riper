@@ -13,6 +13,7 @@ import { CompaniesPage } from '@/app/components/CompaniesPage';
 import { AuditLog } from '@/app/components/AuditLog';
 import { BitacoraQueryPage } from '@/app/components/BitacoraQueryPage';
 import { EmailNotificationsPage } from '@/app/components/EmailNotificationsPage';
+import { DeviceControlChannelPage } from '@/app/components/DeviceControlChannelPage';
 import { ThermoKingAlarmsPage } from '@/app/components/ThermoKingAlarmsPage';
 import { Toaster, toast } from 'sonner';
 import { motion, AnimatePresence } from 'motion/react';
@@ -90,17 +91,29 @@ function AppContent() {
     isGreenyardFleetEmail(session?.email);
 
   useEffect(() => {
-    if (activeView === 'users' && (!canManageUsers() || virtualizing)) {
+    if (activeView === 'users' && !canManageUsers()) {
       setActiveView('dashboard');
       return;
     }
-    if (!isRestrictedDemoUser && !virtualizing) return;
+    if (
+      virtualizing &&
+      (activeView === 'audit' ||
+        activeView === 'email-notifications' ||
+        activeView === 'control-channels' ||
+        activeView === 'companies' ||
+        activeView === 'settings')
+    ) {
+      setActiveView('dashboard');
+      return;
+    }
+    if (!isRestrictedDemoUser) return;
     if (
       activeView === 'users' ||
       activeView === 'settings' ||
       activeView === 'companies' ||
       activeView === 'audit' ||
-      activeView === 'email-notifications'
+      activeView === 'email-notifications' ||
+      activeView === 'control-channels'
     ) {
       setActiveView('dashboard');
     }
@@ -186,7 +199,7 @@ function AppContent() {
       case 'control-sessions':
         return <DeviceControlAdmin />;
       case 'users':
-        if (!canManageUsers() || virtualizing) {
+        if (!canManageUsers()) {
           return (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-8 text-center text-amber-950">
               <p className="font-medium">{t('users_access_denied')}</p>
@@ -218,6 +231,15 @@ function AppContent() {
           );
         }
         return <EmailNotificationsPage />;
+      case 'control-channels':
+        if (session.role !== 'superadmin' || virtualizing) {
+          return (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-8 text-center text-amber-950">
+              <p className="font-medium">{t('control_channel_access_denied')}</p>
+            </div>
+          );
+        }
+        return <DeviceControlChannelPage />;
       default:
         return (
           <div className="flex flex-col items-center justify-center h-96 text-gray-500">
