@@ -15,7 +15,7 @@ import {
   AlertTriangle,
   ClipboardList,
 } from 'lucide-react';
-import { getStoredUser } from '@/app/lib/auth';
+import { getStoredUser, isVirtualizingAccount } from '@/app/lib/auth';
 import { cn } from '@/app/lib/utils';
 import { Button } from './ui/Button';
 import { useSettings } from '@/app/contexts/SettingsContext';
@@ -34,14 +34,16 @@ const ZTRACK_LOGO_SRC = `${import.meta.env.BASE_URL}ztrack-logo.png`;
 
 export const Sidebar: React.FC<SidebarProps> = ({ activeView, onChangeView, isOpen, onClose, onLogout }) => {
   const { t } = useSettings();
+  const virtualizing = isVirtualizingAccount();
   const restrictedDemo =
+    virtualizing ||
     isGourmetSession() ||
     isFleetDemoSession() ||
     isUltraorganicsSession() ||
     isThermoKingSession() ||
     isGreenyardSession() ||
     isBraedtSession();
-  const isSuperAdmin = getStoredUser()?.role === 'superadmin';
+  const isSuperAdmin = getStoredUser()?.role === 'superadmin' && !virtualizing;
 
   const menuItems = [
     { id: 'dashboard', label: t('dashboard'), icon: LayoutDashboard },

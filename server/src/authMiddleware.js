@@ -16,16 +16,38 @@ export function authMiddleware(req, res, next) {
   }
   try {
     const payload = jwt.verify(token, JWT_SECRET);
+    const impersonator =
+      payload.impersonator && typeof payload.impersonator === 'object'
+        ? {
+            id: payload.impersonator.id || payload.impersonator.sub || null,
+            email: payload.impersonator.email || null,
+            role: payload.impersonator.role || null,
+            name: payload.impersonator.name || null,
+          }
+        : null;
     req.user = {
       id: payload.sub,
       email: payload.email,
       role: payload.role,
       is_superuser: Boolean(payload.is_superuser),
+      impersonator: impersonator?.id ? impersonator : null,
     };
     next();
   } catch {
     return res.status(401).json({ error: 'invalid_token', message: 'invalid or expired token' });
   }
+}
+
+/** Superadmin real (no virtualizado). */
+export function requireRealSuperAdmin(req, res, next) {
+  if (req.user?.impersonator) {
+    return res.status(403).json({
+      error: 'forbidden',
+      message: 'exit account virtualization first',
+    });
+  }
+  if (req.user?.role === 'superadmin') return next();
+  return res.status(403).json({ error: 'forbidden', message: 'superadmin only' });
 }
 
 export function requireAdmin(req, res, next) {

@@ -19,7 +19,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/app/components/ui/alert-dialog';
-import { Plus, Mail, Shield, Loader2, Trash2, Building2, Camera, X, KeyRound } from 'lucide-react';
+import { Plus, Mail, Shield, Loader2, Trash2, Building2, Camera, X, KeyRound, Eye } from 'lucide-react';
 import { useSettings } from '@/app/contexts/SettingsContext';
 import {
   fetchUsers,
@@ -30,7 +30,7 @@ import {
   type AppUser,
   type UserRole,
 } from '@/app/lib/usersApi';
-import { getStoredUser } from '@/app/lib/auth';
+import { getStoredUser, startAccountVirtualization, isVirtualizingAccount } from '@/app/lib/auth';
 import { toast } from 'sonner';
 import { UserAvatar } from '@/app/components/UserAvatar';
 
@@ -62,7 +62,31 @@ export const UsersList: React.FC = () => {
 
   const current = getStoredUser();
   const canManageSuperadmin = current?.role === 'superadmin' || current?.is_superuser;
-  const isSuperAdmin = current?.role === 'superadmin' || Boolean(current?.is_superuser);
+  const isSuperAdmin =
+    (current?.role === 'superadmin' || Boolean(current?.is_superuser)) && !isVirtualizingAccount(current);
+  const [virtualizingId, setVirtualizingId] = useState<string | null>(null);
+
+  const enterAccount = async (u: AppUser) => {
+    if (!isSuperAdmin) return;
+    if (u.role === 'superadmin' || u.is_superuser) {
+      toast.error(t('virtualize_block_superadmin'));
+      return;
+    }
+    if (!u.active) {
+      toast.error(t('virtualize_block_inactive'));
+      return;
+    }
+    setVirtualizingId(u.id);
+    try {
+      await startAccountVirtualization(u.id);
+      toast.success(t('virtualize_enter_ok', { name: u.name }));
+      // Recarga completa: limpia hooks/SWR y aplica flota del usuario virtualizado.
+      window.location.assign(`${import.meta.env.BASE_URL || '/'}`);
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : String(e));
+      setVirtualizingId(null);
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -317,6 +341,23 @@ export const UsersList: React.FC = () => {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right space-x-1">
+                        {isSuperAdmin && user.role !== 'superadmin' && !user.is_superuser && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            type="button"
+                            title={t('virtualize_enter_title')}
+                            disabled={virtualizingId === user.id || !user.active}
+                            onClick={() => void enterAccount(user)}
+                          >
+                            {virtualizingId === user.id ? (
+                              <Loader2 className="h-4 w-4 mr-1 animate-spin" />
+                            ) : (
+                              <Eye className="h-4 w-4 mr-1" />
+                            )}
+                            {t('virtualize_enter')}
+                          </Button>
+                        )}
                         {isSuperAdmin && (
                           <Button
                             variant="ghost"

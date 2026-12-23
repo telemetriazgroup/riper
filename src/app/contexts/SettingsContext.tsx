@@ -1025,7 +1025,17 @@ const translations: Record<Language, Record<string, string>> = {
     'superadmin_reset_password_mismatch': 'Las contraseñas no coinciden',
     'superadmin_reset_password_min': 'La contraseña debe tener al menos 6 caracteres',
     'superadmin_password_section_hint': 'Como super administrador puede cambiar la contraseña de cualquier cuenta.',
-    
+    'virtualize_enter': 'Entrar',
+    'virtualize_enter_title': 'Virtualizar cuenta (soporte)',
+    'virtualize_enter_ok': 'Entrando a la cuenta de {{name}}…',
+    'virtualize_exit': 'Salir de la cuenta',
+    'virtualize_exit_ok': 'Volvió a su sesión de superadministrador',
+    'virtualize_banner_title': 'Soporte: viendo como {{name}} ({{email}})',
+    'virtualize_banner_hint':
+      'Flota, procesos, bitácora y observaciones como este usuario. Sesión iniciada por {{by}}.',
+    'virtualize_block_superadmin': 'No se puede virtualizar una cuenta de superadministrador',
+    'virtualize_block_inactive': 'La cuenta está inactiva',
+
     // Status
     'status_active': 'Activo',
     'status_warning': 'Advertencia',
@@ -2751,6 +2761,16 @@ const translations: Record<Language, Record<string, string>> = {
     'superadmin_reset_password_mismatch': 'Passwords do not match',
     'superadmin_reset_password_min': 'Password must be at least 6 characters',
     'superadmin_password_section_hint': 'As super administrator you can change any account password.',
+    'virtualize_enter': 'Enter',
+    'virtualize_enter_title': 'Virtualize account (support)',
+    'virtualize_enter_ok': 'Entering {{name}}’s account…',
+    'virtualize_exit': 'Exit account',
+    'virtualize_exit_ok': 'Returned to your superadmin session',
+    'virtualize_banner_title': 'Support: viewing as {{name}} ({{email}})',
+    'virtualize_banner_hint':
+      'Fleet, processes, logs and observations as this user. Session started by {{by}}.',
+    'virtualize_block_superadmin': 'Cannot virtualize a superadmin account',
+    'virtualize_block_inactive': 'Account is inactive',
 
     // Status
     'status_active': 'Active',

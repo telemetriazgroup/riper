@@ -11,6 +11,15 @@ export async function writeAudit(req, { action, entityType, entityId = null, met
       ip = String(xf[0]).trim().slice(0, 128);
     }
     const ua = req.get?.('User-Agent') || null;
+    const baseMeta = meta && typeof meta === 'object' ? { ...meta } : {};
+    if (req.user?.impersonator?.id) {
+      baseMeta.impersonated_by = {
+        id: req.user.impersonator.id,
+        email: req.user.impersonator.email || null,
+        role: req.user.impersonator.role || null,
+        name: req.user.impersonator.name || null,
+      };
+    }
     await pool.query(
       `INSERT INTO app_audit_logs (
          actor_user_id, actor_email, actor_role, action, entity_type, entity_id, meta, ip_address, user_agent
@@ -22,7 +31,7 @@ export async function writeAudit(req, { action, entityType, entityId = null, met
         String(action).slice(0, 96),
         String(entityType).slice(0, 64),
         entityId != null ? String(entityId).slice(0, 128) : null,
-        JSON.stringify(meta && typeof meta === 'object' ? meta : {}),
+        JSON.stringify(baseMeta),
         typeof ip === 'string' ? ip.slice(0, 128) : null,
         ua,
       ]

@@ -4,6 +4,18 @@ import { invalidateDeviceNameCache } from '@/app/lib/deviceNamesCache';
 
 const TOKEN_KEY = 'riper_auth_token';
 const USER_KEY = 'riper_auth_user';
+/** Token del superadmin mientras virtualiza otra cuenta. */
+const ORIGIN_TOKEN_KEY = 'riper_auth_origin_token';
+
+export interface AuthImpersonation {
+  active: boolean;
+  by: {
+    id: string;
+    email?: string | null;
+    name?: string | null;
+    role?: string | null;
+  };
+}
 
 export interface AuthUser {
   id: string;
@@ -24,6 +36,8 @@ export interface AuthUser {
     display_timezone?: string;
     date_format?: 'dmy' | 'mdy';
   };
+  /** Presente cuando el superadmin virtualiza esta cuenta. */
+  impersonation?: AuthImpersonation | null;
 }
 
 function apiRoot() {
@@ -66,11 +80,34 @@ export function setStoredUser(user: AuthUser | null) {
   }
 }
 
+function setOriginToken(token: string | null) {
+  try {
+    if (token) localStorage.setItem(ORIGIN_TOKEN_KEY, token);
+    else localStorage.removeItem(ORIGIN_TOKEN_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+function getOriginToken(): string | null {
+  try {
+    return localStorage.getItem(ORIGIN_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
 export function clearAuth() {
   setToken(null);
   setStoredUser(null);
+  setOriginToken(null);
   clearMaduradorListCache();
   invalidateDeviceNameCache();
+}
+
+export function isVirtualizingAccount(user?: AuthUser | null): boolean {
+  const u = user ?? getStoredUser();
+  return Boolean(u?.impersonation?.active && u.impersonation.by?.id);
 }
 
 export async function loginRequest(email: string, password: string): Promise<{ token: string; user: AuthUser }> {
@@ -121,6 +158,60 @@ export async function fetchMe(): Promise<AuthUser> {
   }
   const user = body.data;
   if (!user) throw new Error('invalid me response');
+  setStoredUser(user);
+  if (!user.impersonation?.active) setOriginToken(null);
+  return user;
+}
+
+async function parseAuthTokenResponse(res: Response): Promise<{ token: string; user: AuthUser }> {
+  const text = await res.text();
+  let body: { token?: string; user?: AuthUser; message?: string; error?: string } = {};
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = { message: text };
+    }
+  }
+  if (!res.ok) {
+    throw new Error(body.message || body.error || res.statusText);
+  }
+  if (!body.token || !body.user) {
+    throw new Error('invalid response');
+  }
+  return { token: body.token, user: body.user };
+}
+
+/** Superadmin: entrar a la cuenta de otro usuario (soporte). */
+export async function startAccountVirtualization(userId: string): Promise<AuthUser> {
+  const current = getToken();
+  if (!current) throw new Error('no token');
+  const res = await fetch(`${apiRoot()}/api/v1/auth/impersonate`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ userId }),
+  });
+  const { token, user } = await parseAuthTokenResponse(res);
+  setOriginToken(current);
+  clearMaduradorListCache();
+  invalidateDeviceNameCache();
+  setToken(token);
+  setStoredUser(user);
+  return user;
+}
+
+/** Salir de la cuenta virtualizada y volver al superadmin. */
+export async function stopAccountVirtualization(): Promise<AuthUser> {
+  const res = await fetch(`${apiRoot()}/api/v1/auth/stop-impersonate`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: '{}',
+  });
+  const { token, user } = await parseAuthTokenResponse(res);
+  setOriginToken(null);
+  clearMaduradorListCache();
+  invalidateDeviceNameCache();
+  setToken(token);
   setStoredUser(user);
   return user;
 }

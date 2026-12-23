@@ -19,9 +19,21 @@ import { motion, AnimatePresence } from 'motion/react';
 import { LoginPage } from '@/app/components/LoginPage';
 import { Loader2 } from 'lucide-react';
 import { SettingsProvider, useSettings } from '@/app/contexts/SettingsContext';
-import { getToken, fetchMe, clearAuth, type AuthUser } from '@/app/lib/auth';
+import {
+  getToken,
+  fetchMe,
+  clearAuth,
+  isVirtualizingAccount,
+  type AuthUser,
+} from '@/app/lib/auth';
 import { gourmetTradingLoginEmail } from '@/app/lib/gourmet';
-import { FLEET_DEMO_EMAIL, isUltraorganicsFleetEmail, isThermoKingFleetEmail, isGreenyardFleetEmail } from '@/app/lib/fleetDemo';
+import {
+  FLEET_DEMO_EMAIL,
+  isUltraorganicsFleetEmail,
+  isThermoKingFleetEmail,
+  isGreenyardFleetEmail,
+} from '@/app/lib/fleetDemo';
+import { AccountVirtualizationBanner } from '@/app/components/AccountVirtualizationBanner';
 
 export default function App() {
   return (
@@ -67,6 +79,8 @@ function AppContent() {
     void applyUserPreferences(session.ui_preferences, session.id);
   }, [session?.id, session?.ui_preferences, applyUserPreferences]);
 
+  const virtualizing = isVirtualizingAccount(session);
+
   const isRestrictedDemoUser =
     session?.email?.toLowerCase() === gourmetTradingLoginEmail() ||
     session?.email?.toLowerCase() === FLEET_DEMO_EMAIL.toLowerCase() ||
@@ -75,11 +89,23 @@ function AppContent() {
     isGreenyardFleetEmail(session?.email);
 
   useEffect(() => {
-    if (!isRestrictedDemoUser) return;
-    if (activeView === 'users' || activeView === 'settings' || activeView === 'companies') {
+    if (!isRestrictedDemoUser && !virtualizing) return;
+    if (
+      activeView === 'users' ||
+      activeView === 'settings' ||
+      activeView === 'companies' ||
+      activeView === 'audit' ||
+      activeView === 'email-notifications'
+    ) {
       setActiveView('dashboard');
     }
-  }, [isRestrictedDemoUser, activeView]);
+  }, [isRestrictedDemoUser, virtualizing, activeView]);
+
+  const handleVirtualizationExit = (user: AuthUser) => {
+    setSession(user);
+    setActiveView('users');
+    setSelectedDeviceId(null);
+  };
 
   const handleLogout = () => {
     clearAuth();
@@ -163,7 +189,7 @@ function AppContent() {
       case 'manual':
         return <DetailedUserManual />;
       case 'audit':
-        if (session.role !== 'superadmin') {
+        if (session.role !== 'superadmin' || virtualizing) {
           return (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-8 text-center text-amber-950">
               <p className="font-medium">{t('audit_access_denied')}</p>
@@ -172,7 +198,7 @@ function AppContent() {
         }
         return <AuditLog />;
       case 'email-notifications':
-        if (session.role !== 'superadmin') {
+        if (session.role !== 'superadmin' || virtualizing) {
           return (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-8 text-center text-amber-950">
               <p className="font-medium">{t('email_access_denied')}</p>
@@ -218,6 +244,9 @@ function AppContent() {
       />
 
       <div className="flex-1 flex flex-col min-w-0 transition-all duration-200 relative">
+        {virtualizing ? (
+          <AccountVirtualizationBanner session={session} onExit={handleVirtualizationExit} />
+        ) : null}
         <Header
           onMenuClick={() => setIsSidebarOpen(true)}
           title={
