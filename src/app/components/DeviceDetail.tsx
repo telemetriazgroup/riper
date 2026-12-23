@@ -30,6 +30,8 @@ import {
   deviceSupportsEthylene,
   deviceSupportsEthyleneInstallation,
 } from '@/app/lib/meatRipenerDevice';
+import { getStoredUser } from '@/app/lib/auth';
+import { useDeviceControlChannel } from '@/app/hooks/useDeviceControlChannel';
 
 interface DeviceDetailProps {
   deviceId: string;
@@ -48,6 +50,8 @@ export const DeviceDetail: React.FC<DeviceDetailProps> = ({
   const { device, isLoading } = useDevice(deviceId);
   const { history } = useDeviceHistory(deviceId);
   const { session: activeControlSession } = useDeviceControlSession(deviceId);
+  const isSuperAdmin = getStoredUser()?.role === 'superadmin';
+  const { isRs485 } = useDeviceControlChannel(isSuperAdmin ? deviceId : null);
   const [controlMode, setControlMode] = useState('manual');
   const [activeView, setActiveView] = useState(() =>
     initialView === 'installation' && !deviceSupportsEthyleneInstallation(deviceId)
@@ -167,6 +171,28 @@ export const DeviceDetail: React.FC<DeviceDetailProps> = ({
               <span className={device.telemetry.power_state === 1 ? "text-green-600 dark:text-green-400 font-bold" : "text-muted-foreground"}>
                 {device.telemetry.power_state === 1 ? 'Equipo ON' : 'Equipo OFF'}
               </span>
+              {isSuperAdmin ? (
+                <>
+                  <span>•</span>
+                  <span
+                    className={clsx(
+                      'inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide',
+                      isRs485
+                        ? 'bg-violet-100 text-violet-800 dark:bg-violet-950/50 dark:text-violet-200'
+                        : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                    )}
+                    title={
+                      isRs485
+                        ? t('control_channel_badge_rs485_hint')
+                        : t('control_channel_badge_standard_hint')
+                    }
+                  >
+                    {isRs485
+                      ? t('control_channel_badge_rs485')
+                      : t('control_channel_badge_standard')}
+                  </span>
+                </>
+              ) : null}
             </div>
             {showOfflineBanner && (
               <p className="mt-2 text-sm text-amber-950 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 max-w-2xl dark:text-amber-100 dark:bg-amber-950/40 dark:border-amber-800">

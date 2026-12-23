@@ -1,6 +1,6 @@
 /**
- * Adaptador de comandos/telemetría por flota (Gourmet túnel / Greenyard / UltraOrganics TermoKing).
- * Misma lógica de procesos; cambia URL upstream, fan-out y enrutamiento por tipo.
+ * Adaptador de comandos/telemetría por flota (Gourmet túnel / Greenyard / UltraOrganics TermoKing)
+ * y canal RS485 Madurador (API perfil 9918) configurado por superadmin.
  */
 import {
   gourmetTradingEmpresaIdentificador,
@@ -30,9 +30,39 @@ import {
   sendTermoKingEthyleneDoseCommand,
   sendTermoKingEthylenePollCommand,
 } from './termokingControlClient.js';
+import { isRs485MaduradorDeviceIdSync } from './deviceControlChannel.js';
+import { CONTROL_CHANNEL_RS485 } from './rs485MaduradorCommandMap.js';
+
+function buildRs485Adapter() {
+  return {
+    fleet: 'rs485_madurador',
+    channel: CONTROL_CHANNEL_RS485,
+    /** En RS485 el etileno llega solo; no hace falta poll tipo 0. */
+    skipsEthylenePoll: true,
+    empresaIdentificador: null,
+    fanOutUnits(dev) {
+      return [String(dev || '').trim()].filter(Boolean);
+    },
+    sensorUnit(dev) {
+      return String(dev || '').trim();
+    },
+    sendCommand(unitId, tipo, dato) {
+      // tunelControlClient enruta a RS485 si el IMEI está en ese canal.
+      return sendTunnelControlCommand(unitId, tipo, dato);
+    },
+    async sendEthylenePoll(_unitId) {
+      return null;
+    },
+    sendEthyleneDose(unitId, ppm) {
+      return sendEthyleneDoseWithDeviceConfig(unitId, ppm, sendEthyleneDoseCommand);
+    },
+  };
+}
 
 export function isAutomatedControlDeviceId(deviceId) {
   const id = String(deviceId || '').trim();
+  if (!id) return false;
+  if (isRs485MaduradorDeviceIdSync(id)) return true;
   return (
     isGourmetTunnelCommandDeviceId(id) || isGreenyardDeviceId(id) || isUltraorganicsScopedDeviceId(id)
   );
@@ -46,6 +76,12 @@ export function resolveProcessControlAdapter(deviceId) {
   if (!id) return null;
   if (isUltraorganicsScopedDeviceId(id) && !isUltraorganicsDeviceId(id)) {
     id = ultraorganicsPanelDeviceIdForImei(id);
+  }
+
+  // Canal RS485 gana sobre flota estándar: el mismo IMEI puede estar en madurador
+  // y el superadmin elige enviar por API 9918.
+  if (isRs485MaduradorDeviceIdSync(id) || isRs485MaduradorDeviceIdSync(String(deviceId || '').trim())) {
+    return buildRs485Adapter();
   }
 
   if (isGourmetTunnelCommandDeviceId(id)) {
@@ -128,4 +164,8 @@ export function resolveProcessControlAdapter(deviceId) {
   }
 
   return null;
+}
+
+export function adapterSkipsEthylenePoll(adapter) {
+  return Boolean(adapter?.skipsEthylenePoll || adapter?.channel === CONTROL_CHANNEL_RS485);
 }

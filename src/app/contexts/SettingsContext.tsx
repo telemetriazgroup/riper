@@ -108,6 +108,10 @@ const translations: Record<Language, Record<string, string>> = {
       'Cuando un equipo usa RS485, el mismo proceso de control traduce tipo/dato a órdenes de la API 9918.',
     'control_channel_equiv_name': 'Nombre',
     'control_channel_equiv_notes': 'Notas',
+    'control_channel_badge_standard': 'Modo estándar',
+    'control_channel_badge_rs485': 'Modo RS485',
+    'control_channel_badge_standard_hint': 'Comandos vía Túnel / TermoKing (tipo/dato).',
+    'control_channel_badge_rs485_hint': 'Comandos vía API perfil 9918 (RS485 Madurador).',
     'email_notifications_title': 'Notificaciones por correo',
     'email_notifications_subtitle':
       'Vincule una cuenta Gmail (correo + contraseña de aplicación) y defina grupos de destinatarios por dispositivo (IMEI) para alertas de proceso y suministro de etileno.',
@@ -1881,6 +1885,10 @@ const translations: Record<Language, Record<string, string>> = {
       'When a unit uses RS485, the same control process maps tipo/dato to profile 9918 orders.',
     'control_channel_equiv_name': 'Name',
     'control_channel_equiv_notes': 'Notes',
+    'control_channel_badge_standard': 'Standard mode',
+    'control_channel_badge_rs485': 'RS485 mode',
+    'control_channel_badge_standard_hint': 'Commands via Tunnel / TermoKing (tipo/dato).',
+    'control_channel_badge_rs485_hint': 'Commands via profile 9918 API (RS485 Madurador).',
     'email_notifications_title': 'Email notifications',
     'email_notifications_subtitle':
       'Link a Gmail account (email + app password) and define recipient groups per device (IMEI) for process and ethylene supply alerts.',

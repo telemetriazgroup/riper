@@ -167,7 +167,7 @@ export function DeviceControlChannelPage() {
             last_seen_at: null,
             last_online_at: null,
             fleet_keys: [],
-            channel: 'standard' as ControlChannel,
+            channel: 'rs485_madurador' as ControlChannel,
             api_base: null,
             bus_dir: null,
             effective_api_base: defaultApiBase,
@@ -177,15 +177,61 @@ export function DeviceControlChannelPage() {
           },
         ].sort((a, b) => a.device_id.localeCompare(b.device_id))
       );
-      setDrafts((prev) => ({
-        ...prev,
-        [id]: { channel: 'rs485_madurador', api_base: '', bus_dir: '' },
-      }));
-    } else {
-      updateDraft(id, { channel: 'rs485_madurador' });
     }
+    setDrafts((prev) => ({
+      ...prev,
+      [id]: {
+        channel: 'rs485_madurador',
+        api_base: prev[id]?.api_base || '',
+        bus_dir: prev[id]?.bus_dir || '',
+      },
+    }));
     setManualImei('');
     setFilter(id);
+    // Persistir de inmediato para que el API ya enrute comandos.
+    setSavingId(id);
+    try {
+      const saved = await upsertDeviceControlChannel(id, {
+        channel: 'rs485_madurador',
+        api_base: null,
+        bus_dir: null,
+      });
+      setRows((prev) => {
+        const exists = prev.some((r) => r.device_id === id);
+        const mapped = {
+          device_id: id,
+          display_name: null as string | null,
+          empresa_identificador: null as string | null,
+          last_seen_at: null as string | null,
+          last_online_at: null as string | null,
+          fleet_keys: [] as string[],
+          channel: saved.channel,
+          api_base: saved.api_base,
+          bus_dir: saved.bus_dir,
+          effective_api_base: saved.effective_api_base || defaultApiBase,
+          updated_at: saved.updated_at,
+          updated_by: saved.updated_by,
+          configured: true,
+        };
+        if (exists) {
+          return prev.map((r) => (r.device_id === id ? { ...r, ...mapped } : r));
+        }
+        return [...prev, mapped].sort((a, b) => a.device_id.localeCompare(b.device_id));
+      });
+      setDrafts((prev) => ({
+        ...prev,
+        [id]: {
+          channel: saved.channel,
+          api_base: saved.api_base || '',
+          bus_dir: saved.bus_dir || '',
+        },
+      }));
+      toast.success(t('control_channel_saved'));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t('error'));
+    } finally {
+      setSavingId(null);
+    }
   };
 
   return (
@@ -294,9 +340,58 @@ export function DeviceControlChannelPage() {
                         <select
                           className="mt-1 w-full rounded-md border border-slate-200 px-2 py-1.5 text-sm"
                           value={draft.channel}
-                          onChange={(e) =>
-                            updateDraft(row.device_id, { channel: e.target.value as ControlChannel })
-                          }
+                          onChange={(e) => {
+                            const channel = e.target.value as ControlChannel;
+                            updateDraft(row.device_id, { channel });
+                            // Guardar al cambiar modo para no dejar solo el draft local.
+                            void (async () => {
+                              setSavingId(row.device_id);
+                              try {
+                                const saved = await upsertDeviceControlChannel(row.device_id, {
+                                  channel,
+                                  api_base:
+                                    channel === 'rs485_madurador'
+                                      ? (drafts[row.device_id]?.api_base || '').trim() || null
+                                      : null,
+                                  bus_dir:
+                                    channel === 'rs485_madurador'
+                                      ? (drafts[row.device_id]?.bus_dir || '').trim() || null
+                                      : null,
+                                });
+                                setRows((prev) =>
+                                  prev.map((r) =>
+                                    r.device_id === row.device_id
+                                      ? {
+                                          ...r,
+                                          channel: saved.channel,
+                                          api_base: saved.api_base,
+                                          bus_dir: saved.bus_dir,
+                                          effective_api_base:
+                                            saved.effective_api_base || defaultApiBase,
+                                          updated_at: saved.updated_at,
+                                          configured:
+                                            saved.channel === 'rs485_madurador' ||
+                                            Boolean(saved.api_base || saved.bus_dir),
+                                        }
+                                      : r
+                                  )
+                                );
+                                setDrafts((prev) => ({
+                                  ...prev,
+                                  [row.device_id]: {
+                                    channel: saved.channel,
+                                    api_base: saved.api_base || '',
+                                    bus_dir: saved.bus_dir || '',
+                                  },
+                                }));
+                                toast.success(t('control_channel_saved'));
+                              } catch (err) {
+                                toast.error(err instanceof Error ? err.message : t('error'));
+                              } finally {
+                                setSavingId(null);
+                              }
+                            })();
+                          }}
                         >
                           <option value="standard">
                             {channelLabels.standard || t('control_channel_standard')}

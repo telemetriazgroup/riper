@@ -38,6 +38,7 @@ import { emailNotificationsRouter } from './routes/emailNotifications.js';
 import { controlAutomationRouter } from './routes/controlAutomation.js';
 import { deviceEthyleneConfigRouter } from './routes/deviceEthyleneConfig.js';
 import { deviceControlChannelRouter } from './routes/deviceControlChannel.js';
+import { warmDeviceControlChannelCache } from './deviceControlChannel.js';
 import { ethyleneInstallationsRouter } from './routes/ethyleneInstallations.js';
 import { resumeActiveInstallationTests } from './ethyleneInstallation.js';
 import {
@@ -73,6 +74,7 @@ async function main() {
   await seedBraedtUser();
   await seedCatalog();
   await seedAlarmCodes();
+  await warmDeviceControlChannelCache();
 
   const app = express();
   const corsOrigin = process.env.CORS_ORIGIN;

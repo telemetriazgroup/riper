@@ -61,6 +61,27 @@ export async function fetchDeviceControlChannels(): Promise<DeviceControlChannel
   return handle<DeviceControlChannelListResponse>(res);
 }
 
+export type DeviceControlChannelLookup = {
+  device_id: string;
+  channel: ControlChannel;
+  api_base: string | null;
+  bus_dir: string | null;
+  effective_api_base: string;
+  updated_at: string | null;
+  updated_by: string | null;
+};
+
+export async function fetchDeviceControlChannel(
+  deviceId: string
+): Promise<DeviceControlChannelLookup> {
+  const res = await fetch(`${base()}/${encodeURIComponent(deviceId)}`, {
+    headers: authHeaders(),
+  });
+  const json = await handle<{ data: DeviceControlChannelLookup }>(res);
+  if (!json.data) throw new Error('sin respuesta');
+  return json.data;
+}
+
 export async function upsertDeviceControlChannel(
   deviceId: string,
   body: { channel: ControlChannel; api_base?: string | null; bus_dir?: string | null }

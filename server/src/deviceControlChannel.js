@@ -8,6 +8,25 @@ import {
 let cache = new Map();
 let cacheAt = 0;
 const CACHE_MS = 5_000;
+/** Set síncrono de IMEIs en canal RS485 (para isAutomatedControlDeviceId). */
+const rs485DeviceIds = new Set();
+
+function syncRs485SetFromMap(map) {
+  rs485DeviceIds.clear();
+  for (const [id, row] of map.entries()) {
+    if (row?.channel === CONTROL_CHANNEL_RS485) rs485DeviceIds.add(id);
+  }
+}
+
+/** ¿Este IMEI está configurado en canal RS485? (sync, cache en memoria). */
+export function isRs485MaduradorDeviceIdSync(deviceId) {
+  const id = String(deviceId || '').trim();
+  return Boolean(id && rs485DeviceIds.has(id));
+}
+
+export function listRs485MaduradorDeviceIdsSync() {
+  return [...rs485DeviceIds];
+}
 
 function defaultRs485ApiBase() {
   return String(
@@ -48,6 +67,7 @@ export function normalizeDeviceControlChannelRow(row) {
 export function invalidateDeviceControlChannelCache() {
   cache = new Map();
   cacheAt = 0;
+  rs485DeviceIds.clear();
 }
 
 export async function loadDeviceControlChannelMap({ bypassCache = false } = {}) {
@@ -67,7 +87,17 @@ export async function loadDeviceControlChannelMap({ bypassCache = false } = {}) 
   }
   cache = map;
   cacheAt = now;
+  syncRs485SetFromMap(map);
   return map;
+}
+
+/** Precarga al arrancar el API. */
+export async function warmDeviceControlChannelCache() {
+  try {
+    await loadDeviceControlChannelMap({ bypassCache: true });
+  } catch (e) {
+    console.warn('[device-control-channel] warm cache', e.message);
+  }
 }
 
 export async function getDeviceControlChannel(deviceId) {
@@ -178,7 +208,8 @@ export async function upsertDeviceControlChannel(deviceId, patch, updatedBy = nu
   // Si vuelve a estándar sin overrides, eliminar fila (default implícito).
   if (channel === CONTROL_CHANNEL_STANDARD && !apiBase && !busDir) {
     await pool.query(`DELETE FROM app_device_control_channel WHERE device_id = $1`, [id]);
-    invalidateDeviceControlChannelCache();
+    rs485DeviceIds.delete(id);
+    if (cache?.has?.(id)) cache.delete(id);
     return normalizeDeviceControlChannelRow({
       device_id: id,
       channel: CONTROL_CHANNEL_STANDARD,
@@ -199,15 +230,19 @@ export async function upsertDeviceControlChannel(deviceId, patch, updatedBy = nu
      RETURNING device_id, channel, api_base, bus_dir, updated_at, updated_by`,
     [id, channel, apiBase, busDir, updatedBy]
   );
-  invalidateDeviceControlChannelCache();
-  return normalizeDeviceControlChannelRow(rows[0]);
+  const normalized = normalizeDeviceControlChannelRow(rows[0]);
+  if (normalized.channel === CONTROL_CHANNEL_RS485) rs485DeviceIds.add(id);
+  else rs485DeviceIds.delete(id);
+  if (cache) cache.set(id, normalized);
+  return normalized;
 }
 
 export async function deleteDeviceControlChannel(deviceId) {
   const id = String(deviceId || '').trim();
   if (!id) throw new Error('deviceId required');
   await pool.query(`DELETE FROM app_device_control_channel WHERE device_id = $1`, [id]);
-  invalidateDeviceControlChannelCache();
+  rs485DeviceIds.delete(id);
+  if (cache?.has?.(id)) cache.delete(id);
 }
 
 export { defaultRs485ApiBase, CONTROL_CHANNEL_STANDARD, CONTROL_CHANNEL_RS485 };

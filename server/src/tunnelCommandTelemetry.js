@@ -102,6 +102,16 @@ export async function fetchDeviceRowByImei(imei, identificador = gourmetTradingE
     idents.add(greenyardEmpresaIdentificador());
   }
 
+  // Empresa real del registro (p. ej. 9001 Aseptic) — evita fallar el gate con default Gourmet.
+  try {
+    const { getRegistryDevice } = await import('./deviceRegistry.js');
+    const reg = await getRegistryDevice(want);
+    const emp = String(reg?.empresa_identificador || '').trim();
+    if (emp) idents.add(emp);
+  } catch {
+    /* ignore */
+  }
+
   for (const ident of idents) {
     const list = await fetchDispositivosList(ident);
     if (!Array.isArray(list)) continue;
@@ -116,6 +126,19 @@ export async function fetchDeviceRowByImei(imei, identificador = gourmetTradingE
       }
     }
   }
+
+  // Respaldo: payload del registro local (última lista madurador vista).
+  try {
+    const { getRegistryDevice } = await import('./deviceRegistry.js');
+    const reg = await getRegistryDevice(want);
+    if (reg?.payload && typeof reg.payload === 'object') {
+      const { row: sanitized } = sanitizeMaduradorRowAgainstZeroGlitch(reg.payload, want);
+      return sanitized;
+    }
+  } catch {
+    /* ignore */
+  }
+
   return null;
 }
 

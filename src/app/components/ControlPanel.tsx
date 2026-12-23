@@ -22,6 +22,7 @@ import { applyTunnelManualCommands } from '@/app/lib/tunnelCommandsApi';
 import { isGourmetSession, isGourmetTunnelCommandDevice } from '@/app/lib/gourmet';
 import { isAutomatedControlDevice, isBraedtControlSuspended } from '@/app/lib/fleetDemo';
 import { canOperateDeviceControl } from '@/app/lib/permissions';
+import { useDeviceControlChannel } from '@/app/hooks/useDeviceControlChannel';
 import {
   deviceSupportsEthylene,
   deviceSupportsCo2,
@@ -387,6 +388,9 @@ const ManualControl = ({
   const { t, convertTemp, tempUnit } = useSettings();
   const supportsEthylene = deviceSupportsEthylene(deviceId);
   const { mutate: sessionMutate } = useDeviceControlSession(deviceId);
+  const { isRs485 } = useDeviceControlChannel(deviceId);
+  const usesTunnelCommandPath =
+    isAutomatedControlDevice(deviceId) || isGourmetTunnelCommandDevice(deviceId) || isRs485;
   const { sessions: controlSessions } = useControlSessionsList(false);
   const md = device?.madurador;
   const isMadurador = Boolean(md);
@@ -512,7 +516,7 @@ const ManualControl = ({
       if (supportsEthylene && ethylene !== originalEthylene) tunnelCommands.ethylene = Math.round(ethylene);
       if (fan !== originalFan) tunnelCommands.fan_speed = Math.round(fan);
 
-      if (isAutomatedControlDevice(deviceId) || isGourmetTunnelCommandDevice(deviceId)) {
+      if (usesTunnelCommandPath) {
         if (Object.keys(tunnelCommands).length === 0) {
           toast.error(t('no_changes_to_apply') || 'Sin cambios');
           setIsConfirmOpen(false);
