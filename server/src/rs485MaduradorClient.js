@@ -13,6 +13,10 @@ function timeoutSignal(ms = 20000) {
 }
 
 /**
+ * POST único con `cmd` (la API 9918 en :19702 exige `cmd` top-level;
+ * el array `commands` solo no pasa — 422 Field required).
+ * Si llega `{ commands: [...] }` sin `cmd`, envía cada ítem en serie.
+ *
  * @param {string} imei
  * @param {object} body — { cmd, … } o { commands: […] }
  * @param {{ apiBase?: string|null, busDir?: string|null }} [opts]
@@ -22,9 +26,28 @@ export async function postRs485MaduradorCommand(imei, body, opts = {}) {
   if (!id) throw new Error('imei required');
   if (!body || typeof body !== 'object') throw new Error('command body required');
 
+  const list = Array.isArray(body.commands) ? body.commands.filter((c) => c && typeof c === 'object') : null;
+  if (list && list.length > 0 && body.cmd == null) {
+    const results = [];
+    for (const item of list) {
+      results.push(await postRs485MaduradorCommand(imei, item, opts));
+    }
+    return {
+      ok: true,
+      url: results[0]?.url ?? null,
+      status: 200,
+      body: { ok: true, count: results.length, sequential: true, items: results.map((r) => r.body) },
+      results,
+      requests: results.map((r) => r.request),
+      channel: CONTROL_CHANNEL_RS485,
+    };
+  }
+
   const base = String(opts.apiBase || defaultRs485ApiBase()).replace(/\/$/, '');
   const url = `${base}/api/madurador/command`;
-  const payload = { imei: id, ...body };
+  const { commands: _ignoredCommands, ...rest } = body;
+  void _ignoredCommands;
+  const payload = { imei: id, ...rest };
   if (opts.busDir) payload.dir = String(opts.busDir).trim();
 
   const r = await fetch(url, {
@@ -45,16 +68,30 @@ export async function postRs485MaduradorCommand(imei, body, opts = {}) {
   }
 
   if (!r.ok) {
+    const detailMsg =
+      parsed?.detail != null
+        ? typeof parsed.detail === 'string'
+          ? parsed.detail
+          : JSON.stringify(parsed.detail).slice(0, 400)
+        : parsed?.error || parsed?.message || '';
     const err = new Error(
-      `rs485 madurador upstream ${r.status}${parsed?.error || parsed?.message ? `: ${parsed.error || parsed.message}` : ''}`
+      `rs485 madurador upstream ${r.status}${detailMsg ? `: ${detailMsg}` : ''}`
     );
     err.status = r.status;
     err.url = url;
     err.body = parsed;
+    err.requestPayload = payload;
     throw err;
   }
 
-  return { ok: true, url, status: r.status, body: parsed, channel: CONTROL_CHANNEL_RS485 };
+  return {
+    ok: true,
+    url,
+    status: r.status,
+    body: parsed,
+    request: payload,
+    channel: CONTROL_CHANNEL_RS485,
+  };
 }
 
 /**

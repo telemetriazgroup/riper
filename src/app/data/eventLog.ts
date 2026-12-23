@@ -28,6 +28,14 @@ export type EventKind =
   | 'control_ventilation'
   | 'control_general';
 
+/** Payload técnico RS485 / upstream (solo útil para superadmin en UI). */
+export type LogEventTechPayload = {
+  url?: string | null;
+  status?: number | null;
+  request?: unknown;
+  response?: unknown;
+};
+
 export interface LogEvent {
   id: string;
   type: 'event';
@@ -42,6 +50,8 @@ export interface LogEvent {
   humidity?: number;
   ethylene?: number;
   co2?: number;
+  /** JSON request/response upstream (p. ej. API 9918). */
+  techPayload?: LogEventTechPayload;
 }
 
 export interface LogSampling {

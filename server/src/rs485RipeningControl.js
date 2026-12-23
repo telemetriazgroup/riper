@@ -43,8 +43,12 @@ async function postWithDirFallback(imei, body, opts) {
 }
 
 /**
- * Arma lote TW + SET_… según setpoints que faltan.
+ * Arma POSTs para setpoints faltantes.
+ * Múltiples cambios de reefer van en UN solo `cmd: TW` con varios `writes`
+ * (formato API 9918), p. ej.:
+ *   { imei, cmd: "TW", writes: [{ idx:0, value:20.1, div:100 }, { idx:8, value:1, div:1 }] }
  * Temp (idx 0) primero; CO₂ exige AFAM+ (idx 9=2) antes.
+ * SET_PPM_* / RIPENER_RUN van en POSTs siguientes (cada uno con su `cmd`).
  */
 export function buildRs485SetpointCommands({
   tempTarget,
@@ -69,7 +73,6 @@ export function buildRs485SetpointCommands({
   }
   if (needHum && humTarget != null && Number.isFinite(Number(humTarget))) {
     const hum = Math.round(Math.min(100, Math.max(0, Number(humTarget))));
-    commands.push({ cmd: 'SET_HUM_SP', value: hum });
     writes.push({ idx: 8, value: 1, div: 1 });
     writes.push({ idx: 4, value: hum, div: 100 });
   }
@@ -156,12 +159,9 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
     });
 
     if (commands.length) {
+      const requestBody = commands.length === 1 ? commands[0] : { commands };
       try {
-        const sent = await postWithDirFallback(
-          imei,
-          commands.length === 1 ? commands[0] : { commands },
-          opts
-        );
+        const sent = await postWithDirFallback(imei, requestBody, opts);
         noteImeiCommandSent(imei, {
           channel: 'rs485_madurador',
           label: 'rs485_setpoint_batch',
@@ -174,9 +174,11 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
           missing: { temp: needTemp, hum: needHum, co2: needCo2 },
           includeRipenerRun,
           url: sent.url,
-          body: sent.body,
+          status: sent.status ?? 200,
+          request: sent.requests ?? sent.request ?? { imei, ...requestBody },
+          response: sent.body,
           analysisEs:
-            'RS485: lote TW/SET de setpoints faltantes' +
+            'RS485: setpoints enviados (TW anidado + SET/RIPENER en serie; API exige cmd por POST)' +
             (includeRipenerRun ? ' + RIPENER_RUN' : '') +
             '.',
         });
@@ -199,6 +201,11 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
           message: String(e.message),
           channel: 'rs485_madurador',
           commands,
+          url: e.url ?? null,
+          status: e.status ?? null,
+          request: e.requestPayload ?? { imei, ...requestBody },
+          response: e.body ?? null,
+          analysisEs: String(e.message),
         });
         // No bloquear: reintentar pronto; RIPENER_RUN se reintenta si sigue sin armar.
         next = {
@@ -290,11 +297,8 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
     const dose = clampEthyleneDose(remaining >= 10 ? Math.min(30, Math.round(remaining / 2)) : 2);
     if (dose > 0) {
       try {
-        const sent = await postWithDirFallback(
-          imei,
-          { cmd: 'RELE', n: 1, t: dose },
-          opts
-        );
+        const releBody = { cmd: 'RELE', n: 1, t: dose };
+        const sent = await postWithDirFallback(imei, releBody, opts);
         noteImeiCommandSent(imei, {
           tipo: 5,
           dato: dose,
@@ -315,6 +319,9 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
           effective,
           target: ethyleneTarget,
           url: sent.url,
+          status: sent.status ?? 200,
+          request: sent.request ?? { imei, ...releBody },
+          response: sent.body,
           analysisEs: `RS485: lectura ${effective} ppm < objetivo ${ethyleneTarget} → RELE(1,${dose}). Próxima inyección ≥ 180 s.`,
         });
       } catch (e) {
@@ -322,6 +329,10 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
           action: 'ethylene_dose_error',
           message: String(e.message),
           channel: 'rs485_madurador',
+          url: e.url ?? null,
+          status: e.status ?? null,
+          request: e.requestPayload ?? null,
+          response: e.body ?? null,
         });
       }
     }

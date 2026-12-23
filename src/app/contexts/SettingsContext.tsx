@@ -122,6 +122,11 @@ const translations: Record<Language, Record<string, string>> = {
       'RS485: lectura {{baseline}} ppm < objetivo {{target}} → RELE inyección {{dato}} s. Cooldown 180 s.',
     'log_ctrl_ethylene_cooldown': 'RS485: espera post-inyección de etileno',
     'log_ctrl_reason_ethylene_cooldown': 'Quedan {{seconds}} s del mínimo de 180 s desde la última inyección.',
+    'log_ctrl_reason_rs485_batch_error': 'Error HTTP {{status}} al llamar la API 9918.',
+    'log_ctrl_view_json': 'Ver JSON',
+    'log_ctrl_json_title': 'Request / response RS485',
+    'log_ctrl_json_request': 'JSON enviado',
+    'log_ctrl_json_response': 'Respuesta del servidor',
     'email_notifications_title': 'Notificaciones por correo',
     'email_notifications_subtitle':
       'Vincule una cuenta Gmail (correo + contraseña de aplicación) y defina grupos de destinatarios por dispositivo (IMEI) para alertas de proceso y suministro de etileno.',
@@ -1909,6 +1914,11 @@ const translations: Record<Language, Record<string, string>> = {
       'RS485: reading {{baseline}} ppm < target {{target}} → RELE inject {{dato}} s. 180 s cooldown.',
     'log_ctrl_ethylene_cooldown': 'RS485: post-injection ethylene wait',
     'log_ctrl_reason_ethylene_cooldown': '{{seconds}} s left of the 180 s minimum since last injection.',
+    'log_ctrl_reason_rs485_batch_error': 'HTTP {{status}} error calling the 9918 API.',
+    'log_ctrl_view_json': 'View JSON',
+    'log_ctrl_json_title': 'RS485 request / response',
+    'log_ctrl_json_request': 'Request JSON',
+    'log_ctrl_json_response': 'Server response',
     'email_notifications_title': 'Email notifications',
     'email_notifications_subtitle':
       'Link a Gmail account (email + app password) and define recipient groups per device (IMEI) for process and ethylene supply alerts.',

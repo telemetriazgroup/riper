@@ -27,15 +27,15 @@ export const TIPO_DATO_EQUIVALENCES = [
     tipo: 1,
     name: 'temperature_setpoint',
     standard: 'tipo=1 dato=°C (1 decimal)',
-    rs485: 'Trama_Write(0, value, 100)',
-    notes: 'Setpoint temperatura reefer.',
+    rs485: 'TW writes[{idx:0,value,div:100}]',
+    notes: 'Setpoint temperatura; varios idx en el mismo TW.',
   },
   {
     tipo: 2,
     name: 'humidity_setpoint',
     standard: 'tipo=2 dato=%',
-    rs485: 'SET_HUM_SP + TW humedad reefer',
-    notes: 'Madurador SP + TW(8,1) TW(4,hum,100).',
+    rs485: 'TW writes idx 8+4',
+    notes: 'Un solo POST cmd=TW con varios writes.',
   },
   {
     tipo: 3,
@@ -99,10 +99,10 @@ export function mapTipoDatoToRs485(tipo, dato) {
     const value = Number(n.toFixed(1));
     return {
       payload: {
-        cmd: 'Trama_Write',
+        cmd: 'TW',
         writes: [{ idx: 0, value, div: 100 }],
       },
-      label: `Trama_Write temp ${value} °C`,
+      label: `TW temp ${value} °C`,
     };
   }
 
@@ -111,18 +111,13 @@ export function mapTipoDatoToRs485(tipo, dato) {
     const hum = Math.round(Math.min(100, Math.max(0, n)));
     return {
       payload: {
-        commands: [
-          { cmd: 'SET_HUM_SP', value: hum },
-          {
-            cmd: 'TW',
-            writes: [
-              { idx: 8, value: 1, div: 1 },
-              { idx: 4, value: hum, div: 100 },
-            ],
-          },
+        cmd: 'TW',
+        writes: [
+          { idx: 8, value: 1, div: 1 },
+          { idx: 4, value: hum, div: 100 },
         ],
       },
-      label: `SET_HUM_SP ${hum}% + TW humedad`,
+      label: `TW humedad ${hum}% (idx 8+4)`,
     };
   }
 

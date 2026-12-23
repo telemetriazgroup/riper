@@ -10,8 +10,16 @@ import {
   FlaskConical,
   PlayCircle,
   Cog,
+  Code2,
 } from 'lucide-react';
 import { Card, CardContent } from './ui/Card';
+import { Button } from './ui/Button';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from './ui/dialog';
 import { useSettings } from '@/app/contexts/SettingsContext';
 import { getMockEventLog, type LogEntry, type LogEvent, type EventKind } from '@/app/data/eventLog';
 import { formatUiDecimal, formatUiPercent } from '@/app/lib/formatUiNumber';
@@ -24,6 +32,15 @@ import {
   processActionLogEntriesFromTracking,
 } from '@/app/lib/controlProcessDisplay';
 import { resolveEthyleneDisplayTargetPpm, isUnfilteredEthyleneViewer } from '@/app/lib/ethyleneDisplayPolicy';
+import { getStoredUser } from '@/app/lib/auth';
+
+function prettyJson(value: unknown): string {
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}
 
 interface EventLogProps {
   deviceId: string;
@@ -120,6 +137,8 @@ export const EventLog: React.FC<EventLogProps> = ({ deviceId }) => {
   /** Superadmin: por defecto ve crudo; puede simular vista cliente. */
   const canToggleClientView = isUnfilteredEthyleneViewer();
   const [viewAsClient, setViewAsClient] = useState(!canToggleClientView);
+  const isSuperAdmin = getStoredUser()?.role === 'superadmin';
+  const [techEvent, setTechEvent] = useState<LogEvent | null>(null);
   const { sessions } = useControlSessionsList(false);
   const { activeTracking } = useRipeningActiveForDevice(deviceId);
   const { rows: bitacoraRows } = useDeviceBitacora(deviceId, BITACORA_LIVE_HOURS);
@@ -310,6 +329,18 @@ export const EventLog: React.FC<EventLogProps> = ({ deviceId }) => {
                         {(entry as LogEvent).phase && isControlKind((entry as LogEvent).kind) && (
                           <span className="block text-gray-400 text-xs mt-0.5">{(entry as LogEvent).phase}</span>
                         )}
+                        {isSuperAdmin && (entry as LogEvent).techPayload ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="mt-1.5 h-7 px-2 text-xs"
+                            onClick={() => setTechEvent(entry as LogEvent)}
+                          >
+                            <Code2 className="h-3.5 w-3.5 mr-1" />
+                            {t('log_ctrl_view_json')}
+                          </Button>
+                        ) : null}
                       </div>
                     ) : (
                       <span className="text-gray-500">{entry.note ?? '—'}</span>
@@ -339,6 +370,41 @@ export const EventLog: React.FC<EventLogProps> = ({ deviceId }) => {
           </div>
         )}
       </CardContent>
+
+      <Dialog open={Boolean(techEvent)} onOpenChange={(open) => !open && setTechEvent(null)}>
+        <DialogContent className="max-w-3xl max-h-[85vh] overflow-hidden flex flex-col">
+          <DialogHeader>
+            <DialogTitle>{t('log_ctrl_json_title')}</DialogTitle>
+          </DialogHeader>
+          {techEvent?.techPayload ? (
+            <div className="space-y-3 overflow-y-auto text-xs">
+              <div className="text-slate-600">
+                <span className="font-medium">{techEvent.description}</span>
+                {techEvent.techPayload.status != null ? (
+                  <span className="ml-2 font-mono">HTTP {techEvent.techPayload.status}</span>
+                ) : null}
+                {techEvent.techPayload.url ? (
+                  <div className="font-mono text-[11px] text-slate-500 break-all mt-1">
+                    {techEvent.techPayload.url}
+                  </div>
+                ) : null}
+              </div>
+              <div>
+                <div className="font-semibold text-slate-700 mb-1">{t('log_ctrl_json_request')}</div>
+                <pre className="bg-slate-950 text-slate-100 rounded-md p-3 overflow-x-auto whitespace-pre-wrap break-all">
+                  {prettyJson(techEvent.techPayload.request ?? null)}
+                </pre>
+              </div>
+              <div>
+                <div className="font-semibold text-slate-700 mb-1">{t('log_ctrl_json_response')}</div>
+                <pre className="bg-slate-950 text-slate-100 rounded-md p-3 overflow-x-auto whitespace-pre-wrap break-all">
+                  {prettyJson(techEvent.techPayload.response ?? null)}
+                </pre>
+              </div>
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 };

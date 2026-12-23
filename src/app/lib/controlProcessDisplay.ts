@@ -34,8 +34,25 @@ export type ProcessEventRow = {
   target?: unknown;
   results?: unknown;
   urls?: unknown;
+  request?: unknown;
+  response?: unknown;
+  url?: unknown;
+  status?: unknown;
   [key: string]: unknown;
 };
+
+/** Extrae request/response upstream para inspección superadmin (RS485 / API 9918). */
+export function techPayloadFromProcessEvent(ev: ProcessEventRow): LogEvent['techPayload'] | undefined {
+  const detail = ev.detail && typeof ev.detail === 'object' ? (ev.detail as Record<string, unknown>) : {};
+  const request = ev.request ?? detail.request;
+  const response = ev.response ?? detail.response ?? detail.body;
+  const url = (ev.url ?? detail.url) as string | null | undefined;
+  const statusRaw = ev.status ?? detail.status;
+  const status =
+    statusRaw != null && Number.isFinite(Number(statusRaw)) ? Number(statusRaw) : null;
+  if (request == null && response == null && !url) return undefined;
+  return { url: url ?? null, status, request: request ?? null, response: response ?? null };
+}
 
 export function isActivePanelProcess(session: DeviceControlSessionRow | null | undefined): boolean {
   return Boolean(
@@ -974,6 +991,8 @@ export function summarizeProcessEventParts(
   }
   if (action === 'rs485_send_setpoint_batch' || action === 'rs485_send_setpoint_batch_error') {
     const analysisEs = String(ev.analysisEs ?? detail.analysisEs ?? '').trim();
+    const msg = String(ev.message ?? detail.message ?? '').trim();
+    const status = ev.status ?? detail.status;
     return {
       kind,
       description:
@@ -982,8 +1001,9 @@ export function summarizeProcessEventParts(
           : t('log_ctrl_rs485_batch_sent'),
       reason:
         analysisEs ||
+        msg ||
         (action === 'rs485_send_setpoint_batch_error'
-          ? String(ev.message ?? detail.message ?? '')
+          ? t('log_ctrl_reason_rs485_batch_error', { status: String(status ?? '?') })
           : t('log_ctrl_reason_rs485_batch')),
     };
   }
@@ -1470,6 +1490,7 @@ export function processActionLogEntriesForDevice(
         ...displayOpts,
         deviceId: displayOpts?.deviceId ?? id,
       });
+      const techPayload = techPayloadFromProcessEvent(ev);
       entries.push({
         id: `proc-${session.id}-${i}-${String(ev.key ?? i)}`,
         type: 'event',
@@ -1479,6 +1500,7 @@ export function processActionLogEntriesForDevice(
         detail: parts.reason ?? processLabel,
         phase: processLabel,
         ...telemetry,
+        ...(techPayload ? { techPayload } : {}),
       });
     });
   }
@@ -1512,6 +1534,7 @@ export function processActionLogEntriesFromTracking(
         ...displayOpts,
         deviceId: displayOpts?.deviceId ?? String(deviceId).trim(),
       });
+      const techPayload = techPayloadFromProcessEvent(ev);
       return {
         id: `track-${tracking.id}-${i}`,
         type: 'event' as const,
@@ -1521,6 +1544,7 @@ export function processActionLogEntriesFromTracking(
         detail: parts.reason ?? label,
         phase: label,
         ...telemetry,
+        ...(techPayload ? { techPayload } : {}),
       };
     })
     .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
@@ -1567,6 +1591,7 @@ export function processActionLogEntriesFromBitacora(
       ...displayOpts,
       deviceId: displayOpts?.deviceId ?? id,
     });
+    const techPayload = techPayloadFromProcessEvent(ev);
     const phase =
       (typeof payload.displayLabel === 'string' && payload.displayLabel) ||
       row.process_type ||
@@ -1580,6 +1605,7 @@ export function processActionLogEntriesFromBitacora(
       detail: parts.reason ?? phase,
       phase,
       ...telemetry,
+      ...(techPayload ? { techPayload } : {}),
     });
   }
   return entries.sort(
