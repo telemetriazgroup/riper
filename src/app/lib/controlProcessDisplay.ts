@@ -265,6 +265,9 @@ const TEMP_ACTIONS = new Set([
   'read_fanout',
   'send_fanout',
   'temp_skip_after_max_attempts',
+  'rs485_check_setpoints',
+  'rs485_send_setpoint_batch',
+  'rs485_send_setpoint_batch_error',
 ]);
 const HUM_ACTIONS = new Set(['check_humidity', 'send_humidity', 'humidity_skip_after_max_attempts']);
 const CO2_ACTIONS = new Set([
@@ -278,10 +281,14 @@ const ETH_ACTIONS = new Set([
   'ethylene_tipo5_initial',
   'ethylene_tipo5_proportional',
   'ethylene_tipo5_fallback',
+  'ethylene_tipo5_rs485',
   'ethylene_skip_dose',
   'ethylene_poll',
+  'ethylene_poll_skipped',
   'ethylene_read',
   'ethylene_read_ignored_zero',
+  'ethylene_inject_cooldown',
+  'ethylene_await_reading',
   'send_ethylene',
   'send_tipo5',
   'send_tipo5_proportional',
@@ -950,6 +957,59 @@ export function summarizeProcessEventParts(
       kind,
       description: t('control_process_ev_stop_plan_end', { dato }),
       reason: t('log_ctrl_reason_stop_plan_end', { dato, minutes: '5' }),
+    };
+  }
+  if (action === 'rs485_check_setpoints') {
+    const ok = (ev.ok ?? detail.ok ?? {}) as { temp?: boolean; hum?: boolean; co2?: boolean };
+    const missing = [ok.temp === false ? 'T°' : null, ok.hum === false ? 'HR' : null, ok.co2 === false ? 'CO₂' : null]
+      .filter(Boolean)
+      .join(', ');
+    return {
+      kind,
+      description: t('log_ctrl_rs485_check_setpoints'),
+      reason: missing
+        ? t('log_ctrl_reason_rs485_setpoints_missing', { missing })
+        : t('log_ctrl_reason_rs485_setpoints_ok'),
+    };
+  }
+  if (action === 'rs485_send_setpoint_batch' || action === 'rs485_send_setpoint_batch_error') {
+    const analysisEs = String(ev.analysisEs ?? detail.analysisEs ?? '').trim();
+    return {
+      kind,
+      description:
+        action === 'rs485_send_setpoint_batch_error'
+          ? t('log_ctrl_rs485_batch_error')
+          : t('log_ctrl_rs485_batch_sent'),
+      reason:
+        analysisEs ||
+        (action === 'rs485_send_setpoint_batch_error'
+          ? String(ev.message ?? detail.message ?? '')
+          : t('log_ctrl_reason_rs485_batch')),
+    };
+  }
+  if (action === 'ethylene_tipo5_rs485') {
+    const f = ethyleneDecisionFields(ev, detail, displayOpts);
+    const analysisEs = String(ev.analysisEs ?? detail.analysisEs ?? '').trim();
+    return {
+      kind,
+      description: clientSafe
+        ? t('log_ctrl_ethylene_inject_client', { dato: f.dato })
+        : t('log_ctrl_ethylene_inject', { dato: f.dato }),
+      reason:
+        analysisEs ||
+        t('log_ctrl_reason_ethylene_rs485', {
+          baseline: f.baseline || f.lastReading,
+          target: f.target,
+          dato: f.dato,
+        }),
+    };
+  }
+  if (action === 'ethylene_inject_cooldown') {
+    const rem = Math.ceil(Number(ev.remainingMs ?? detail.remainingMs ?? 0) / 1000);
+    return {
+      kind,
+      description: t('log_ctrl_ethylene_cooldown'),
+      reason: t('log_ctrl_reason_ethylene_cooldown', { seconds: String(rem > 0 ? rem : 180) }),
     };
   }
   if (action === 'ethylene_tipo5_initial' || action === 'send_tipo5') {

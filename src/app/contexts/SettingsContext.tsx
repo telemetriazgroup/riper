@@ -112,6 +112,16 @@ const translations: Record<Language, Record<string, string>> = {
     'control_channel_badge_rs485': 'Modo RS485',
     'control_channel_badge_standard_hint': 'Comandos vía Túnel / TermoKing (tipo/dato).',
     'control_channel_badge_rs485_hint': 'Comandos vía API perfil 9918 (RS485 Madurador).',
+    'log_ctrl_rs485_check_setpoints': 'RS485: verificación de setpoints',
+    'log_ctrl_reason_rs485_setpoints_missing': 'Faltan o desvío: {{missing}}. Se reenvía lote TW.',
+    'log_ctrl_reason_rs485_setpoints_ok': 'Setpoints T° / HR / CO₂ alineados.',
+    'log_ctrl_rs485_batch_sent': 'RS485: lote de setpoints enviado (TW anidado)',
+    'log_ctrl_rs485_batch_error': 'RS485: error al enviar lote de setpoints',
+    'log_ctrl_reason_rs485_batch': 'Se enviaron en un solo POST los setpoints pendientes + RIPENER_RUN si aplica.',
+    'log_ctrl_reason_ethylene_rs485':
+      'RS485: lectura {{baseline}} ppm < objetivo {{target}} → RELE inyección {{dato}} s. Cooldown 180 s.',
+    'log_ctrl_ethylene_cooldown': 'RS485: espera post-inyección de etileno',
+    'log_ctrl_reason_ethylene_cooldown': 'Quedan {{seconds}} s del mínimo de 180 s desde la última inyección.',
     'email_notifications_title': 'Notificaciones por correo',
     'email_notifications_subtitle':
       'Vincule una cuenta Gmail (correo + contraseña de aplicación) y defina grupos de destinatarios por dispositivo (IMEI) para alertas de proceso y suministro de etileno.',
@@ -1889,6 +1899,16 @@ const translations: Record<Language, Record<string, string>> = {
     'control_channel_badge_rs485': 'RS485 mode',
     'control_channel_badge_standard_hint': 'Commands via Tunnel / TermoKing (tipo/dato).',
     'control_channel_badge_rs485_hint': 'Commands via profile 9918 API (RS485 Madurador).',
+    'log_ctrl_rs485_check_setpoints': 'RS485: setpoint check',
+    'log_ctrl_reason_rs485_setpoints_missing': 'Missing/drift: {{missing}}. Re-sending TW batch.',
+    'log_ctrl_reason_rs485_setpoints_ok': 'Temp / RH / CO₂ setpoints aligned.',
+    'log_ctrl_rs485_batch_sent': 'RS485: setpoint batch sent (nested TW)',
+    'log_ctrl_rs485_batch_error': 'RS485: setpoint batch send error',
+    'log_ctrl_reason_rs485_batch': 'Pending setpoints (+ RIPENER_RUN if needed) sent in one POST.',
+    'log_ctrl_reason_ethylene_rs485':
+      'RS485: reading {{baseline}} ppm < target {{target}} → RELE inject {{dato}} s. 180 s cooldown.',
+    'log_ctrl_ethylene_cooldown': 'RS485: post-injection ethylene wait',
+    'log_ctrl_reason_ethylene_cooldown': '{{seconds}} s left of the 180 s minimum since last injection.',
     'email_notifications_title': 'Email notifications',
     'email_notifications_subtitle':
       'Link a Gmail account (email + app password) and define recipient groups per device (IMEI) for process and ethylene supply alerts.',

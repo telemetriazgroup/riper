@@ -26,8 +26,8 @@ import {
   isAutomatedControlDeviceId,
   resolveProcessControlAdapter,
 } from './processControlAdapter.js';
-import { postRs485MaduradorCommand } from './rs485MaduradorClient.js';
-import { getDeviceControlChannel, isRs485MaduradorDeviceIdSync } from './deviceControlChannel.js';
+import { isRs485MaduradorDeviceIdSync } from './deviceControlChannel.js';
+import { tickRs485Ripening } from './rs485RipeningControl.js';
 import { gourmetTradingEmpresaIdentificador } from './gourmetFleet.js';
 import { sanitizeMaduradorRowAgainstZeroGlitch } from './telemetrySanity.js';
 import { fetchUltimoControl } from './ultimoControlClient.js';
@@ -1369,83 +1369,18 @@ async function tickHomogenization(ctx, params, auto) {
   await patchAutomation(ctx, () => ({ ...auto, newEvents: events }));
 }
 
-/**
- * RS485: arma setpoint de etileno + RIPENER_RUN una vez al iniciar maduración
- * (equivalente documental al lote de arranque).
- */
-async function ensureRs485RipenerArmed(ctx, params, auto) {
-  if (!isRs485MaduradorDeviceIdSync(ctx.device_id)) {
-    return { auto, events: [] };
-  }
-  if (auto.rs485RipenerArmed) return { auto, events: [] };
-
-  const events = [];
-  const imei = String(ctx.device_id || '').trim();
-  const ethyleneTarget = controlParamNumber(params, 'ethylene', 'ethylene_injection_programmed');
-  const cfg = await getDeviceControlChannel(imei);
-  const opts = {
-    apiBase: cfg?.effective_api_base || cfg?.api_base,
-    busDir: cfg?.bus_dir,
-  };
-
-  try {
-    const commands = [];
-    if (ethyleneTarget != null && ethyleneTarget >= 0) {
-      commands.push({ cmd: 'SET_PPM_SP', value: Math.round(ethyleneTarget) });
-    }
-    const durationH = Number(params?.durationHours ?? params?.duration_hours);
-    if (Number.isFinite(durationH) && durationH > 0) {
-      const hours = Math.min(254, Math.max(0, Math.floor(durationH)));
-      const mins = Math.min(59, Math.max(0, Math.round((durationH - hours) * 60)));
-      commands.push({ cmd: 'SET_PPM_HDURATION', value: hours });
-      commands.push({ cmd: 'SET_PPM_MDURATION', value: mins });
-    }
-    commands.push({ cmd: 'RIPENER_RUN' });
-
-    const sent = await postRs485MaduradorCommand(
-      imei,
-      commands.length === 1 ? commands[0] : { commands },
-      opts
-    );
-    events.push({
-      action: 'rs485_ripener_armed',
-      channel: 'rs485_madurador',
-      commands,
-      url: sent.url,
-      body: sent.body,
-      analysisEs: 'RS485: SET_PPM_SP / duración / RIPENER_RUN encolados (API 9918).',
-    });
-  } catch (e) {
-    events.push({
-      action: 'rs485_ripener_arm_error',
-      message: String(e.message),
-      channel: 'rs485_madurador',
-    });
-  }
-
-  return {
-    auto: { ...auto, rs485RipenerArmed: true, rs485RipenerArmedAt: nowIso() },
-    events,
-  };
-}
-
 async function tickRipening(ctx, params, auto) {
   const meatRipening =
     isMeatRipenerDeviceId(ctx.device_id) ||
     params?.meatControl === true ||
     params?.meat_control === true;
 
-  if (!meatRipening && !auto.rs485RipenerArmed && isRs485MaduradorDeviceIdSync(ctx.device_id)) {
-    const arm = await ensureRs485RipenerArmed(ctx, params, auto);
-    auto = arm.auto;
-    if (arm.events.length) {
-      await patchAutomation(ctx, () => ({
-        ...auto,
-        nextActionAt: msFromNow(2 * 1000),
-        newEvents: arm.events,
-      }));
-      return;
-    }
+  // Canal RS485: seguimiento dedicado (lote TW, reenvío de setpoints faltantes, etileno 60s / cooldown 180s).
+  if (!meatRipening && isRs485MaduradorDeviceIdSync(ctx.device_id)) {
+    await tickRs485Ripening(ctx, params, auto, {
+      patchAutomation: (fn) => patchAutomation(ctx, fn),
+    });
+    return;
   }
 
   const hourlyDue =
