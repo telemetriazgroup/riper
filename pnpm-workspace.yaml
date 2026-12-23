@@ -1,6 +1,10 @@
 packages:
   - "."
 
+# pnpm ≥10 ya no lee el campo "pnpm" de package.json; overrides van aquí.
+overrides:
+  vite: 6.3.5
+
 allowBuilds:
   "@tailwindcss/oxide": true
   core-js: true
