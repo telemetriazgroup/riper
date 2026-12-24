@@ -1,6 +1,7 @@
 /**
  * Cliente API perfil 9918 (control_madurador.md):
  * POST {base}/api/madurador/command con imei + cmd.
+ * GET  {base}/api/madurador/pget?imei=… para lecturas/setpoints.
  */
 import { noteImeiCommandSent } from './deviceCommandLedger.js';
 import { getDeviceControlChannel, defaultRs485ApiBase } from './deviceControlChannel.js';
@@ -10,6 +11,10 @@ function timeoutSignal(ms = 20000) {
   return typeof AbortSignal !== 'undefined' && AbortSignal.timeout
     ? AbortSignal.timeout(ms)
     : undefined;
+}
+
+function resolveApiBase(opts = {}) {
+  return String(opts.apiBase || defaultRs485ApiBase()).replace(/\/$/, '');
 }
 
 /**
@@ -43,7 +48,7 @@ export async function postRs485MaduradorCommand(imei, body, opts = {}) {
     };
   }
 
-  const base = String(opts.apiBase || defaultRs485ApiBase()).replace(/\/$/, '');
+  const base = resolveApiBase(opts);
   const url = `${base}/api/madurador/command`;
   const { commands: _ignoredCommands, ...rest } = body;
   void _ignoredCommands;
@@ -91,6 +96,99 @@ export async function postRs485MaduradorCommand(imei, body, opts = {}) {
     body: parsed,
     request: payload,
     channel: CONTROL_CHANNEL_RS485,
+  };
+}
+
+/**
+ * Lectura PGet del perfil 9918 (setpoints + sensores del madurador RS485).
+ * @param {string} imei
+ * @param {{ apiBase?: string|null }} [opts]
+ */
+export async function fetchRs485Pget(imei, opts = {}) {
+  const id = String(imei || '').trim();
+  if (!id) return null;
+  const base = resolveApiBase(opts);
+  const url = `${base}/api/madurador/pget?imei=${encodeURIComponent(id)}`;
+  const r = await fetch(url, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    signal: timeoutSignal(15000),
+  });
+  const text = await r.text();
+  let parsed = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = { raw: text };
+    }
+  }
+  if (!r.ok) {
+    const err = new Error(`rs485 pget ${r.status}`);
+    err.status = r.status;
+    err.url = url;
+    err.body = parsed;
+    throw err;
+  }
+  return parsed;
+}
+
+/**
+ * Extrae setpoints/lecturas útiles del PGet 9918.
+ * p_humedad_sp=254 suele significar “sin setpoint reefer” → null.
+ */
+export function readRs485PgetValues(pget) {
+  if (!pget || typeof pget !== 'object') {
+    return {
+      tempSp: null,
+      humSp: null,
+      co2Sp: null,
+      ethyleneNow: null,
+      ethyleneSp: null,
+      humReading: null,
+      co2Reading: null,
+      tempSupply: null,
+      tempReturn: null,
+      raw: null,
+    };
+  }
+
+  const byKey = new Map();
+  if (Array.isArray(pget.fields)) {
+    for (const f of pget.fields) {
+      if (f && f.key != null) byKey.set(String(f.key), f.value);
+    }
+  }
+
+  const num = (v) => {
+    if (v == null || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  const field = (key) => num(byKey.has(key) ? byKey.get(key) : pget[key]);
+
+  let humSp = field('p_humedad_sp');
+  if (humSp != null && (humSp > 100 || humSp < 0)) humSp = null;
+  if (humSp == null) {
+    const madHum = field('hum_sp');
+    if (madHum != null && madHum >= 0 && madHum <= 100) humSp = madHum;
+  }
+
+  let co2Sp = field('p_co2_sp');
+  if (co2Sp == null) co2Sp = field('co2_sp');
+
+  return {
+    tempSp: field('t_setpoint'),
+    humSp,
+    co2Sp,
+    ethyleneNow: field('ppm_now') ?? num(pget.ppm_now),
+    ethyleneSp: field('ppm_sp'),
+    humReading: field('p_humedad'),
+    co2Reading: field('p_co2') ?? num(pget.p_co2),
+    tempSupply: field('t_suministro') ?? num(pget.t_suministro),
+    tempReturn: field('t_retorno') ?? num(pget.t_retorno),
+    raw: pget,
   };
 }
 

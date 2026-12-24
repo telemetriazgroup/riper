@@ -1,16 +1,26 @@
 /**
  * Seguimiento de Ripening en canal RS485 (API perfil 9918).
- * - Evalúa todos los setpoints y reenvía solo los que falten (lote TW anidado).
- * - Etileno: lectura cada 60 s; inyección RELE con cooldown 180 s desde el último envío.
+ *
+ * Secuencia obligatoria:
+ *  1) Configuración de maduración (SET_PPM_SP / HDURATION / MDURATION)
+ *  2) Esperar 1 minuto
+ *  3) Lote TW (temp / CO₂ / humedad reefer) + RIPENER_RUN si falta
+ *
+ * Validación de setpoints y etileno: PGet de la API 9918 (`/api/madurador/pget`),
+ * no la telemetría del listado madurador estándar (9051).
  */
-import { fetchDeviceRowByImei, readTelemetryField } from './tunnelCommandTelemetry.js';
 import { controlParamNumber } from './controlProcessParams.js';
 import { getDeviceControlChannel } from './deviceControlChannel.js';
-import { postRs485MaduradorCommand } from './rs485MaduradorClient.js';
+import {
+  postRs485MaduradorCommand,
+  fetchRs485Pget,
+  readRs485PgetValues,
+} from './rs485MaduradorClient.js';
 import { clampEthyleneDose, resolveEthyleneReading, applyEthyleneReadingToMeta, recordEthyleneDose } from './ethyleneReading.js';
 import { noteImeiCommandSent } from './deviceCommandLedger.js';
 
 export const RS485_SETPOINT_VERIFY_MS = 45 * 1000;
+export const RS485_CONFIG_TO_TW_MS = 60 * 1000;
 export const RS485_ETHYLENE_MONITOR_MS = 60 * 1000;
 export const RS485_ETHYLENE_INJECT_COOLDOWN_MS = 180 * 1000;
 export const RS485_SETPOINT_TOL_TEMP = 0.35;
@@ -42,20 +52,26 @@ async function postWithDirFallback(imei, body, opts) {
   }
 }
 
-/**
- * Arma POSTs para setpoints faltantes.
- * Múltiples cambios de reefer van en UN solo `cmd: TW` con varios `writes`
- * (formato API 9918), p. ej.:
- *   { imei, cmd: "TW", writes: [{ idx:0, value:20.1, div:100 }, { idx:8, value:1, div:1 }] }
- * Temp (idx 0) primero; CO₂ exige AFAM+ (idx 9=2) antes.
- * SET_PPM_* / RIPENER_RUN van en POSTs siguientes (cada uno con su `cmd`).
- */
-export function buildRs485SetpointCommands({
+/** Solo configuración de maduración (sin TW). */
+export function buildRs485RipeningConfigCommands({ ethyleneTarget, durationHours }) {
+  const commands = [];
+  if (ethyleneTarget != null && Number.isFinite(Number(ethyleneTarget)) && Number(ethyleneTarget) >= 0) {
+    commands.push({ cmd: 'SET_PPM_SP', value: Math.round(Number(ethyleneTarget)) });
+  }
+  if (Number.isFinite(durationHours) && durationHours > 0) {
+    const hours = Math.min(254, Math.max(0, Math.floor(durationHours)));
+    const mins = Math.min(59, Math.max(0, Math.round((durationHours - hours) * 60)));
+    commands.push({ cmd: 'SET_PPM_HDURATION', value: hours });
+    commands.push({ cmd: 'SET_PPM_MDURATION', value: mins });
+  }
+  return commands;
+}
+
+/** Solo escrituras reefer TW (+ RIPENER_RUN opcional). */
+export function buildRs485TwCommands({
   tempTarget,
   humTarget,
   co2Target,
-  ethyleneTarget,
-  durationHours,
   needTemp,
   needHum,
   needCo2,
@@ -80,23 +96,45 @@ export function buildRs485SetpointCommands({
   if (writes.length) {
     commands.push({ cmd: 'TW', writes });
   }
-
-  if (ethyleneTarget != null && Number.isFinite(Number(ethyleneTarget)) && Number(ethyleneTarget) >= 0) {
-    commands.push({ cmd: 'SET_PPM_SP', value: Math.round(Number(ethyleneTarget)) });
-  }
-
-  if (Number.isFinite(durationHours) && durationHours > 0) {
-    const hours = Math.min(254, Math.max(0, Math.floor(durationHours)));
-    const mins = Math.min(59, Math.max(0, Math.round((durationHours - hours) * 60)));
-    commands.push({ cmd: 'SET_PPM_HDURATION', value: hours });
-    commands.push({ cmd: 'SET_PPM_MDURATION', value: mins });
-  }
-
   if (includeRipenerRun) {
     commands.push({ cmd: 'RIPENER_RUN' });
   }
-
   return commands;
+}
+
+/**
+ * Compat: combina config + TW (tests / callers legacy).
+ * Preferir buildRs485RipeningConfigCommands + buildRs485TwCommands en el tick.
+ */
+export function buildRs485SetpointCommands(args) {
+  return [
+    ...buildRs485RipeningConfigCommands(args),
+    ...buildRs485TwCommands(args),
+  ];
+}
+
+function configSignature({ ethyleneTarget, durationHours }) {
+  const eth =
+    ethyleneTarget != null && Number.isFinite(Number(ethyleneTarget))
+      ? Math.round(Number(ethyleneTarget))
+      : null;
+  const dur =
+    Number.isFinite(durationHours) && durationHours > 0 ? Number(durationHours).toFixed(2) : null;
+  return `${eth ?? ''}|${dur ?? ''}`;
+}
+
+async function loadPgetReadings(imei, opts) {
+  try {
+    const pget = await fetchRs485Pget(imei, opts);
+    return { ok: true, values: readRs485PgetValues(pget), error: null };
+  } catch (e) {
+    console.warn('[rs485-ripening] pget failed', imei, e.message);
+    return {
+      ok: false,
+      values: readRs485PgetValues(null),
+      error: String(e.message || e),
+    };
+  }
 }
 
 /**
@@ -120,67 +158,197 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
     busDir: cfg?.bus_dir,
   };
 
-  const row = await fetchDeviceRowByImei(imei, cfg?.empresa_identificador);
-  const actualTemp = readTelemetryField(row, 'set_point');
-  const actualHum = readTelemetryField(row, 'humidity_set_point');
-  const actualCo2 = readTelemetryField(row, 'set_point_co2');
-  const ethyleneRaw = readTelemetryField(row, 'campo_1');
+  const sig = configSignature({ ethyleneTarget, durationHours: durationH });
+  const configStale = next.rs485ConfigSignature != null && next.rs485ConfigSignature !== sig;
+  const needConfig = !next.rs485ConfigSentAt || configStale;
+
+  // ——— Fase 1: configuración maduración (SET_PPM_*) ———
+  if (needConfig) {
+    const commands = buildRs485RipeningConfigCommands({
+      ethyleneTarget,
+      durationHours: durationH,
+    });
+    if (!commands.length) {
+      next = {
+        ...next,
+        rs485ConfigSentAt: nowIso(),
+        rs485ConfigSignature: sig,
+        nextActionAt: msFromNow(RS485_CONFIG_TO_TW_MS),
+      };
+      events.push({
+        action: 'rs485_config_skipped',
+        channel: 'rs485_madurador',
+        analysisEs: 'RS485: sin SET_PPM_* (sin etileno/duración); se espera 1 min antes del TW.',
+      });
+      await patchAutomation(() => ({ ...next, newEvents: events }));
+      return { auto: next, events };
+    }
+
+    try {
+      const requestBody = commands.length === 1 ? commands[0] : { commands };
+      const sent = await postWithDirFallback(imei, requestBody, opts);
+      noteImeiCommandSent(imei, {
+        channel: 'rs485_madurador',
+        label: 'rs485_ripening_config',
+        url: sent.url,
+      });
+      events.push({
+        action: 'rs485_send_ripening_config',
+        channel: 'rs485_madurador',
+        commands,
+        url: sent.url,
+        status: sent.status ?? 200,
+        request: sent.requests ?? sent.request ?? { imei, ...requestBody },
+        response: sent.body,
+        analysisEs:
+          'RS485: configuración de maduración enviada (SET_PPM_*). TW se envía tras 1 minuto.',
+      });
+      next = {
+        ...next,
+        rs485ConfigSentAt: nowIso(),
+        rs485ConfigSignature: sig,
+        rs485TwSentAt: null,
+        nextActionAt: msFromNow(RS485_CONFIG_TO_TW_MS),
+      };
+    } catch (e) {
+      events.push({
+        action: 'rs485_send_ripening_config_error',
+        message: String(e.message),
+        channel: 'rs485_madurador',
+        commands,
+        url: e.url ?? null,
+        status: e.status ?? null,
+        request: e.requestPayload ?? null,
+        response: e.body ?? null,
+        analysisEs: String(e.message),
+      });
+      next = { ...next, nextActionAt: msFromNow(30 * 1000) };
+    }
+    await patchAutomation(() => ({ ...next, newEvents: events }));
+    return { auto: next, events };
+  }
+
+  // ——— Esperar 1 min entre config y TW ———
+  const configAtMs = next.rs485ConfigSentAt ? new Date(next.rs485ConfigSentAt).getTime() : 0;
+  const sinceConfig = configAtMs ? Date.now() - configAtMs : Infinity;
+  const waitTwLeft = Math.max(0, RS485_CONFIG_TO_TW_MS - sinceConfig);
+  const twNeverSent = !next.rs485TwSentAt;
+
+  const pgetLoad = await loadPgetReadings(imei, opts);
+  const actual = pgetLoad.values;
+  const actualTemp = actual.tempSp;
+  const actualHum = actual.humSp;
+  const actualCo2 = actual.co2Sp;
+  const ethyleneRaw = actual.ethyleneNow;
 
   const tempOk =
     tempTarget == null || valuesMatch(actualTemp, tempTarget, RS485_SETPOINT_TOL_TEMP);
   const humOk = humTarget == null || valuesMatch(actualHum, humTarget, RS485_SETPOINT_TOL_HUM);
   const co2Ok = co2Target == null || valuesMatch(actualCo2, co2Target, RS485_SETPOINT_TOL_CO2);
+  const setpointsOk = tempOk && humOk && co2Ok;
 
   events.push({
     action: 'rs485_check_setpoints',
     channel: 'rs485_madurador',
+    source: 'rs485_pget',
+    pgetOk: pgetLoad.ok,
+    pgetError: pgetLoad.error,
+    // Campos planos para columnas T° / HR% / ETILENO / CO₂% en bitácora.
+    temp: actualTemp,
+    humidity: actualHum,
+    co2: actualCo2,
+    ethylene: ethyleneRaw,
     targets: { temp: tempTarget, hum: humTarget, co2: co2Target, ethylene: ethyleneTarget },
-    actual: { temp: actualTemp, hum: actualHum, co2: actualCo2, ethylene: ethyleneRaw },
+    actual: {
+      temp: actualTemp,
+      hum: actualHum,
+      co2: actualCo2,
+      ethylene: ethyleneRaw,
+      ethyleneSp: actual.ethyleneSp,
+      humReading: actual.humReading,
+      co2Reading: actual.co2Reading,
+    },
     ok: { temp: tempOk, hum: humOk, co2: co2Ok },
+    analysisEs: pgetLoad.ok
+      ? `PGet: T° ${actualTemp ?? '—'} (obj. ${tempTarget ?? '—'}), HR ${actualHum ?? '—'} (${humTarget ?? '—'}), CO₂ ${actualCo2 ?? '—'} (${co2Target ?? '—'}), C₂H₄ ${ethyleneRaw ?? '—'}.`
+      : `RS485: no se pudo leer PGet (${pgetLoad.error || 'error'}); se asume desvío hasta tener lectura.`,
   });
 
   const needTemp = !tempOk && tempTarget != null;
   const needHum = !humOk && humTarget != null;
   const needCo2 = !co2Ok && co2Target != null;
-  const setpointsOk = tempOk && humOk && co2Ok;
   const includeRipenerRun = !next.rs485RipenerArmed;
+  const needTw = needTemp || needHum || needCo2 || includeRipenerRun;
 
-  if (needTemp || needHum || needCo2 || includeRipenerRun) {
-    const commands = buildRs485SetpointCommands({
+  // Primera vez (o reintento): respetar el minuto de espera tras la config.
+  if (twNeverSent && waitTwLeft > 0) {
+    events.push({
+      action: 'rs485_await_tw_delay',
+      channel: 'rs485_madurador',
+      remainingMs: waitTwLeft,
+      configSentAt: next.rs485ConfigSentAt,
+      analysisEs: `RS485: esperando ${Math.ceil(waitTwLeft / 1000)} s tras SET_PPM_* antes de enviar TW.`,
+    });
+    next = {
+      ...next,
+      phase: 'await_tw',
+      nextActionAt: msFromNow(Math.min(waitTwLeft, 15 * 1000)),
+    };
+    await patchAutomation(() => ({ ...next, newEvents: events }));
+    return { auto: next, events };
+  }
+
+  // ——— Fase 2: TW (solo lo que falte; nunca mezclar con SET_PPM_*) ———
+  if (needTw && (needTemp || needHum || needCo2 || includeRipenerRun)) {
+    const commands = buildRs485TwCommands({
       tempTarget,
       humTarget,
       co2Target,
-      ethyleneTarget,
-      durationHours: durationH,
-      needTemp,
-      needHum,
-      needCo2,
+      // Primera aplicación tras el minuto: enviar todos los setpoints definidos.
+      needTemp: needTemp || (twNeverSent && tempTarget != null),
+      needHum: needHum || (twNeverSent && humTarget != null),
+      needCo2: needCo2 || (twNeverSent && co2Target != null),
       includeRipenerRun,
     });
+    if (!commands.length && includeRipenerRun) {
+      commands.push({ cmd: 'RIPENER_RUN' });
+    }
 
     if (commands.length) {
-      const requestBody = commands.length === 1 ? commands[0] : { commands };
       try {
+        const requestBody = commands.length === 1 ? commands[0] : { commands };
         const sent = await postWithDirFallback(imei, requestBody, opts);
         noteImeiCommandSent(imei, {
           channel: 'rs485_madurador',
-          label: 'rs485_setpoint_batch',
+          label: 'rs485_tw_batch',
           url: sent.url,
         });
         events.push({
-          action: 'rs485_send_setpoint_batch',
+          action: 'rs485_send_tw_batch',
           channel: 'rs485_madurador',
           commands,
           missing: { temp: needTemp, hum: needHum, co2: needCo2 },
           includeRipenerRun,
+          // Lectura PGet al momento del envío (columnas bitácora).
+          temp: actualTemp,
+          humidity: actualHum,
+          co2: actualCo2,
+          ethylene: ethyleneRaw,
+          targets: { temp: tempTarget, hum: humTarget, co2: co2Target, ethylene: ethyleneTarget },
+          actual: {
+            temp: actualTemp,
+            hum: actualHum,
+            co2: actualCo2,
+            ethylene: ethyleneRaw,
+          },
           url: sent.url,
           status: sent.status ?? 200,
           request: sent.requests ?? sent.request ?? { imei, ...requestBody },
           response: sent.body,
           analysisEs:
-            'RS485: setpoints enviados (TW anidado + SET/RIPENER en serie; API exige cmd por POST)' +
+            'RS485: lote TW enviado (separado de SET_PPM_* por ≥ 1 min)' +
             (includeRipenerRun ? ' + RIPENER_RUN' : '') +
-            '.',
+            `. PGet antes: T° ${actualTemp ?? '—'}, HR ${actualHum ?? '—'}, CO₂ ${actualCo2 ?? '—'}.`,
         });
         if (includeRipenerRun) {
           next = {
@@ -191,35 +359,32 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
         }
         next = {
           ...next,
+          rs485TwSentAt: nowIso(),
           rs485LastSetpointBatchAt: nowIso(),
           setpointBatchAttempts: (Number(next.setpointBatchAttempts) || 0) + 1,
+          phase: 'verify_tw',
           nextActionAt: msFromNow(RS485_SETPOINT_VERIFY_MS),
         };
       } catch (e) {
         events.push({
-          action: 'rs485_send_setpoint_batch_error',
+          action: 'rs485_send_tw_batch_error',
           message: String(e.message),
           channel: 'rs485_madurador',
           commands,
           url: e.url ?? null,
           status: e.status ?? null,
-          request: e.requestPayload ?? { imei, ...requestBody },
+          request: e.requestPayload ?? null,
           response: e.body ?? null,
           analysisEs: String(e.message),
         });
-        // No bloquear: reintentar pronto; RIPENER_RUN se reintenta si sigue sin armar.
-        next = {
-          ...next,
-          nextActionAt: msFromNow(30 * 1000),
-        };
+        next = { ...next, nextActionAt: msFromNow(30 * 1000) };
       }
-
       await patchAutomation(() => ({ ...next, newEvents: events }));
       return { auto: next, events };
     }
   }
 
-  // Setpoints OK → seguimiento de etileno cada minuto, con cooldown 180 s post-inyección.
+  // ——— Setpoints OK → etileno (lectura PGet cada minuto, cooldown 180 s) ———
   let eth = { ...(next.ethylene ?? {}) };
   const resolved = resolveEthyleneReading(ethyleneRaw, eth);
   eth = applyEthyleneReadingToMeta(eth, resolved);
@@ -232,7 +397,18 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
     ignoredZero: resolved.ignoredZero,
     target: ethyleneTarget,
     channel: 'rs485_madurador',
-    analysisEs: 'RS485: comparación con lectura automática (sin poll tipo 0).',
+    source: 'rs485_pget',
+    temp: actualTemp,
+    humidity: actualHum,
+    co2: actualCo2,
+    ethylene: ethyleneRaw,
+    actual: {
+      temp: actualTemp,
+      hum: actualHum,
+      co2: actualCo2,
+      ethylene: ethyleneRaw,
+    },
+    analysisEs: `RS485: etileno PGet ${ethyleneRaw ?? '—'} ppm (obj. ${ethyleneTarget ?? '—'}); T° ${actualTemp ?? '—'}, HR ${actualHum ?? '—'}, CO₂ ${actualCo2 ?? '—'}.`,
   });
 
   if (ethyleneTarget == null || ethyleneTarget <= 0) {
@@ -322,7 +498,7 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
           status: sent.status ?? 200,
           request: sent.request ?? { imei, ...releBody },
           response: sent.body,
-          analysisEs: `RS485: lectura ${effective} ppm < objetivo ${ethyleneTarget} → RELE(1,${dose}). Próxima inyección ≥ 180 s.`,
+          analysisEs: `RS485: lectura PGet ${effective} ppm < objetivo ${ethyleneTarget} → RELE(1,${dose}). Próxima inyección ≥ 180 s.`,
         });
       } catch (e) {
         events.push({
@@ -341,11 +517,10 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
       action: 'ethylene_await_reading',
       channel: 'rs485_madurador',
       target: ethyleneTarget,
-      analysisEs: 'RS485: sin lectura de etileno aún; se reintenta en 60 s.',
+      analysisEs: 'RS485: sin ppm_now en PGet; se reintenta en 60 s.',
     });
   }
 
-  // Revalidar setpoints en el próximo ciclo de etileno (por si se desviaron).
   next = {
     ...next,
     mode: 'rs485_track',

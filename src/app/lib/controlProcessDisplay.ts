@@ -285,6 +285,12 @@ const TEMP_ACTIONS = new Set([
   'rs485_check_setpoints',
   'rs485_send_setpoint_batch',
   'rs485_send_setpoint_batch_error',
+  'rs485_send_ripening_config',
+  'rs485_send_ripening_config_error',
+  'rs485_send_tw_batch',
+  'rs485_send_tw_batch_error',
+  'rs485_await_tw_delay',
+  'rs485_config_skipped',
 ]);
 const HUM_ACTIONS = new Set(['check_humidity', 'send_humidity', 'humidity_skip_after_max_attempts']);
 const CO2_ACTIONS = new Set([
@@ -392,6 +398,7 @@ export type ProcessEventTelemetry = {
 
 function parseTelemetryNumber(v: unknown): number | undefined {
   if (v == null || v === '' || v === '—') return undefined;
+  if (typeof v === 'object') return undefined;
   const n = Number(v);
   return Number.isFinite(n) ? n : undefined;
 }
@@ -403,6 +410,26 @@ function firstResultActual(results: unknown): number | undefined {
     if (actual != null) return actual;
   }
   return undefined;
+}
+
+/** Lecturas anidadas de eventos RS485 (`actual: { temp, hum, co2, ethylene }`). */
+function nestedRs485ActualBag(
+  ev: ProcessEventRow,
+  detail: Record<string, unknown>
+): ProcessEventTelemetry | null {
+  const raw = ev.actual ?? detail.actual;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  const out: ProcessEventTelemetry = {};
+  const temp = parseTelemetryNumber(o.temp ?? o.temperature ?? o.tempSp);
+  const humidity = parseTelemetryNumber(o.hum ?? o.humidity ?? o.humSp ?? o.humReading);
+  const co2 = parseTelemetryNumber(o.co2 ?? o.co2Sp ?? o.co2Reading);
+  const ethylene = parseTelemetryNumber(o.ethylene ?? o.ethyleneNow ?? o.ppm_now ?? o.ppm);
+  if (temp != null) out.temp = temp;
+  if (humidity != null) out.humidity = humidity;
+  if (co2 != null) out.co2 = co2;
+  if (ethylene != null) out.ethylene = ethylene;
+  return Object.keys(out).length ? out : null;
 }
 
 const ETHYLENE_READ_ACTIONS = new Set([
@@ -541,21 +568,50 @@ export function extractProcessEventTelemetry(
   const clientFacingLog = displayOpts?.clientFacingLog === true;
   const out: ProcessEventTelemetry = {};
 
-  if (TEMP_ACTIONS.has(action)) {
+  // RS485: actual anidado + campos planos (temp/humidity/co2/ethylene) en el evento.
+  const nested = nestedRs485ActualBag(ev, detail);
+  if (nested) {
+    if (nested.temp != null) out.temp = nested.temp;
+    if (nested.humidity != null) out.humidity = nested.humidity;
+    if (nested.co2 != null) out.co2 = nested.co2;
+    if (nested.ethylene != null) {
+      out.ethylene =
+        clientFacingLog || clientSafe
+          ? modulateEthyleneForClientLog(nested.ethylene, displayOpts)
+          : nested.ethylene;
+    }
+  }
+  const flatTemp = parseTelemetryNumber(ev.temp ?? detail.temp ?? ev.temperature ?? detail.temperature);
+  const flatHum = parseTelemetryNumber(ev.humidity ?? detail.humidity ?? ev.hum ?? detail.hum);
+  const flatCo2 = parseTelemetryNumber(ev.co2 ?? detail.co2 ?? ev.co2Reading ?? detail.co2Reading);
+  const flatEth = parseTelemetryNumber(
+    ev.ethylene ?? detail.ethylene ?? ev.ppm_now ?? detail.ppm_now
+  );
+  if (out.temp == null && flatTemp != null) out.temp = flatTemp;
+  if (out.humidity == null && flatHum != null) out.humidity = flatHum;
+  if (out.co2 == null && flatCo2 != null) out.co2 = flatCo2;
+  if (out.ethylene == null && flatEth != null) {
+    out.ethylene =
+      clientFacingLog || clientSafe
+        ? modulateEthyleneForClientLog(flatEth, displayOpts)
+        : flatEth;
+  }
+
+  if (TEMP_ACTIONS.has(action) && out.temp == null) {
     out.temp = firstResultActual(results) ?? parseTelemetryNumber(ev.actual ?? detail.actual);
   }
 
-  if (HUM_ACTIONS.has(action)) {
+  if (HUM_ACTIONS.has(action) && out.humidity == null) {
     out.humidity = firstResultActual(results) ?? parseTelemetryNumber(ev.actual ?? detail.actual);
   }
 
-  if (CO2_ACTIONS.has(action)) {
+  if (CO2_ACTIONS.has(action) && out.co2 == null) {
     out.co2 = parseTelemetryNumber(
       ev.co2Reading ?? detail.co2Reading ?? ev.actual ?? detail.actual
     );
   }
 
-  if (ETHYLENE_READ_ACTIONS.has(action)) {
+  if (ETHYLENE_READ_ACTIONS.has(action) && out.ethylene == null) {
     const rawEthylene =
       parseTelemetryNumber(ev.effective ?? detail.effective) ??
       parseTelemetryNumber(ev.lastReading ?? detail.lastReading) ??
@@ -978,31 +1034,69 @@ export function summarizeProcessEventParts(
   }
   if (action === 'rs485_check_setpoints') {
     const ok = (ev.ok ?? detail.ok ?? {}) as { temp?: boolean; hum?: boolean; co2?: boolean };
+    const actual = (ev.actual ?? detail.actual ?? {}) as Record<string, unknown>;
+    const targets = (ev.targets ?? detail.targets ?? {}) as Record<string, unknown>;
+    const fmt = (v: unknown) => {
+      const n = parseTelemetryNumber(v);
+      return n != null ? formatUiDecimal(n, 1) : '—';
+    };
     const missing = [ok.temp === false ? 'T°' : null, ok.hum === false ? 'HR' : null, ok.co2 === false ? 'CO₂' : null]
       .filter(Boolean)
       .join(', ');
+    const cmp = {
+      tempT: fmt(targets.temp),
+      tempA: fmt(actual.temp),
+      humT: fmt(targets.hum),
+      humA: fmt(actual.hum),
+      co2T: fmt(targets.co2),
+      co2A: fmt(actual.co2),
+      ethA: fmt(actual.ethylene),
+      missing,
+    };
     return {
       kind,
       description: t('log_ctrl_rs485_check_setpoints'),
       reason: missing
-        ? t('log_ctrl_reason_rs485_setpoints_missing', { missing })
-        : t('log_ctrl_reason_rs485_setpoints_ok'),
+        ? t('log_ctrl_reason_rs485_setpoints_missing', cmp)
+        : t('log_ctrl_reason_rs485_setpoints_ok', cmp),
     };
   }
-  if (action === 'rs485_send_setpoint_batch' || action === 'rs485_send_setpoint_batch_error') {
+  if (
+    action === 'rs485_send_setpoint_batch' ||
+    action === 'rs485_send_setpoint_batch_error' ||
+    action === 'rs485_send_ripening_config' ||
+    action === 'rs485_send_ripening_config_error' ||
+    action === 'rs485_send_tw_batch' ||
+    action === 'rs485_send_tw_batch_error' ||
+    action === 'rs485_await_tw_delay' ||
+    action === 'rs485_config_skipped'
+  ) {
     const analysisEs = String(ev.analysisEs ?? detail.analysisEs ?? '').trim();
     const msg = String(ev.message ?? detail.message ?? '').trim();
     const status = ev.status ?? detail.status;
+    const isErr =
+      action === 'rs485_send_setpoint_batch_error' ||
+      action === 'rs485_send_ripening_config_error' ||
+      action === 'rs485_send_tw_batch_error';
+    let descriptionKey = 'log_ctrl_rs485_batch_sent';
+    if (action === 'rs485_send_ripening_config' || action === 'rs485_send_ripening_config_error') {
+      descriptionKey = isErr ? 'log_ctrl_rs485_config_error' : 'log_ctrl_rs485_config_sent';
+    } else if (action === 'rs485_send_tw_batch' || action === 'rs485_send_tw_batch_error') {
+      descriptionKey = isErr ? 'log_ctrl_rs485_tw_error' : 'log_ctrl_rs485_tw_sent';
+    } else if (action === 'rs485_await_tw_delay') {
+      descriptionKey = 'log_ctrl_rs485_await_tw';
+    } else if (action === 'rs485_config_skipped') {
+      descriptionKey = 'log_ctrl_rs485_config_skipped';
+    } else if (isErr) {
+      descriptionKey = 'log_ctrl_rs485_batch_error';
+    }
     return {
       kind,
-      description:
-        action === 'rs485_send_setpoint_batch_error'
-          ? t('log_ctrl_rs485_batch_error')
-          : t('log_ctrl_rs485_batch_sent'),
+      description: t(descriptionKey),
       reason:
         analysisEs ||
         msg ||
-        (action === 'rs485_send_setpoint_batch_error'
+        (isErr
           ? t('log_ctrl_reason_rs485_batch_error', { status: String(status ?? '?') })
           : t('log_ctrl_reason_rs485_batch')),
     };
