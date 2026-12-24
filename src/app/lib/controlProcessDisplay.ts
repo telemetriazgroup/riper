@@ -1120,10 +1120,15 @@ export function summarizeProcessEventParts(
   }
   if (action === 'ethylene_inject_cooldown') {
     const rem = Math.ceil(Number(ev.remainingMs ?? detail.remainingMs ?? 0) / 1000);
+    const minCooldown = Math.round(Number(ev.cooldownMs ?? detail.cooldownMs ?? 0) / 1000);
+    const fallback = minCd > 0 ? minCd : 180;
     return {
       kind,
       description: t('log_ctrl_ethylene_cooldown'),
-      reason: t('log_ctrl_reason_ethylene_cooldown', { seconds: String(rem > 0 ? rem : 180) }),
+      reason: t('log_ctrl_reason_ethylene_cooldown', {
+        seconds: String(rem > 0 ? rem : fallback),
+        minimum: String(fallback),
+      }),
     };
   }
   if (action === 'ethylene_tipo5_initial' || action === 'send_tipo5') {

@@ -17,12 +17,14 @@ import {
   readRs485PgetValues,
 } from './rs485MaduradorClient.js';
 import { clampEthyleneDose, resolveEthyleneReading, applyEthyleneReadingToMeta, recordEthyleneDose } from './ethyleneReading.js';
+import { resolveEthyleneDoseForDevice } from './ethyleneDeviceConfig.js';
 import { noteImeiCommandSent } from './deviceCommandLedger.js';
 
 export const RS485_SETPOINT_VERIFY_MS = 45 * 1000;
 export const RS485_CONFIG_TO_TW_MS = 60 * 1000;
-export const RS485_ETHYLENE_MONITOR_MS = 60 * 1000;
-export const RS485_ETHYLENE_INJECT_COOLDOWN_MS = 180 * 1000;
+/** Evaluación de etileno en RS485 cada 120 s (canal estándar mantiene su ciclo/180 s). */
+export const RS485_ETHYLENE_MONITOR_MS = 120 * 1000;
+export const RS485_ETHYLENE_INJECT_COOLDOWN_MS = 120 * 1000;
 export const RS485_SETPOINT_TOL_TEMP = 0.35;
 export const RS485_SETPOINT_TOL_HUM = 2;
 export const RS485_SETPOINT_TOL_CO2 = 0.35;
@@ -384,7 +386,7 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
     }
   }
 
-  // ——— Setpoints OK → etileno (lectura PGet cada minuto, cooldown 180 s) ———
+  // ——— Setpoints OK → etileno (lectura PGet / evaluación cada 120 s) ———
   let eth = { ...(next.ethylene ?? {}) };
   const resolved = resolveEthyleneReading(ethyleneRaw, eth);
   eth = applyEthyleneReadingToMeta(eth, resolved);
@@ -455,7 +457,7 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
       lastDoseAt: eth.lastDoseAt,
       effective,
       target: ethyleneTarget,
-      analysisEs: `RS485: esperando ${Math.ceil(cooldownLeft / 1000)} s desde la última inyección (mín. 180 s).`,
+      analysisEs: `RS485: esperando ${Math.ceil(cooldownLeft / 1000)} s desde la última inyección (mín. ${Math.round(RS485_ETHYLENE_INJECT_COOLDOWN_MS / 1000)} s).`,
     });
     next = {
       ...next,
@@ -470,35 +472,46 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
 
   if (effective != null && effective < ethyleneTarget - 0.5 && resolved.canInject !== false) {
     const remaining = ethyleneTarget - effective;
-    const dose = clampEthyleneDose(remaining >= 10 ? Math.min(30, Math.round(remaining / 2)) : 2);
-    if (dose > 0) {
+    // Dosis lógica (algoritmo RS485): tope 30 por pulso; cerca del set → 2.
+    const doseLogicalRaw = clampEthyleneDose(
+      remaining >= 10 ? Math.min(30, Math.round(remaining / 2)) : 2
+    );
+    if (doseLogicalRaw > 0) {
       try {
-        const releBody = { cmd: 'RELE', n: 1, t: dose };
+        // Aplica multiplicador por IMEI (misma regla que canal estándar).
+        const resolvedDose = await resolveEthyleneDoseForDevice(imei, doseLogicalRaw);
+        const { doseLogical, datoSent, injectionMultiplier } = resolvedDose;
+        const releBody = { cmd: 'RELE', n: 1, t: datoSent };
         const sent = await postWithDirFallback(imei, releBody, opts);
         noteImeiCommandSent(imei, {
           tipo: 5,
-          dato: dose,
+          dato: doseLogical,
           channel: 'rs485_madurador',
           url: sent.url,
-          label: `RELE(1,${dose})`,
+          label: `RELE(1,${datoSent})`,
         });
-        eth = recordEthyleneDose(eth, dose, effective);
+        // Historial proporcional con dosis lógica (no la física × multiplicador).
+        eth = recordEthyleneDose(eth, doseLogical, effective);
         events.push({
           action: 'ethylene_tipo5_rs485',
           channel: 'rs485_madurador',
           imei,
-          doseLogical: dose,
-          datoSent: dose,
+          doseLogical,
+          datoSent,
+          injectionMultiplier,
           cmd: 'RELE',
           n: 1,
-          t: dose,
+          t: datoSent,
           effective,
           target: ethyleneTarget,
           url: sent.url,
           status: sent.status ?? 200,
           request: sent.request ?? { imei, ...releBody },
           response: sent.body,
-          analysisEs: `RS485: lectura PGet ${effective} ppm < objetivo ${ethyleneTarget} → RELE(1,${dose}). Próxima inyección ≥ 180 s.`,
+          analysisEs:
+            `RS485: lectura PGet ${effective} ppm < objetivo ${ethyleneTarget} → dosis lógica ${doseLogical}` +
+            (injectionMultiplier > 1 ? ` ×${injectionMultiplier} = RELE(1,${datoSent})` : ` → RELE(1,${datoSent})`) +
+            `. Próxima evaluación/inyección ≥ ${Math.round(RS485_ETHYLENE_INJECT_COOLDOWN_MS / 1000)} s.`,
         });
       } catch (e) {
         events.push({
@@ -517,7 +530,7 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
       action: 'ethylene_await_reading',
       channel: 'rs485_madurador',
       target: ethyleneTarget,
-      analysisEs: 'RS485: sin ppm_now en PGet; se reintenta en 60 s.',
+      analysisEs: `RS485: sin ppm_now en PGet; se reintenta en ${Math.round(RS485_ETHYLENE_MONITOR_MS / 1000)} s.`,
     });
   }
 

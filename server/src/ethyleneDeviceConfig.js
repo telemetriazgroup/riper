@@ -16,9 +16,14 @@ function normalizeMultiplier(value) {
   return Math.min(MAX_MULTIPLIER, Math.max(MIN_MULTIPLIER, Number(n.toFixed(2))));
 }
 
+/** IMEI/MAC en minúsculas para que ×5 en D4AD… coincida con d4ad… del proceso. */
+function normalizeDeviceId(deviceId) {
+  return String(deviceId || '').trim().toLowerCase();
+}
+
 export function normalizeEthyleneDeviceConfigRow(row) {
   return {
-    device_id: String(row?.device_id ?? '').trim(),
+    device_id: normalizeDeviceId(row?.device_id),
     injection_multiplier: normalizeMultiplier(row?.injection_multiplier ?? DEFAULT_MULTIPLIER),
     updated_at: row?.updated_at ?? null,
     updated_by: row?.updated_by ?? null,
@@ -51,10 +56,10 @@ export function invalidateEthyleneDeviceConfigCache() {
 }
 
 export async function getEthyleneInjectionMultiplier(deviceId) {
-  const id = String(deviceId || '').trim();
+  const id = normalizeDeviceId(deviceId);
   if (!id) return DEFAULT_MULTIPLIER;
   const map = await loadEthyleneDeviceConfigMap();
-  const row = map.get(id);
+  const row = map.get(id) ?? map.get(String(deviceId || '').trim());
   return row?.injection_multiplier ?? DEFAULT_MULTIPLIER;
 }
 
@@ -62,12 +67,13 @@ export async function getEthyleneInjectionMultiplier(deviceId) {
  * Resuelve dosis lógica (algoritmo) vs física (comando al equipo).
  */
 export async function resolveEthyleneDoseForDevice(imei, logicalDose) {
-  const id = String(imei || '').trim();
+  const id = normalizeDeviceId(imei);
   if (!id) throw new Error('imei required');
   const doseLogical = clampEthyleneDose(logicalDose);
   if (doseLogical <= 0) throw new Error('ethylene dose must be > 0');
 
   const injectionMultiplier = await getEthyleneInjectionMultiplier(id);
+  // Tope físico también en ETHYLENE_MAX_DOSE (120): ×5 sobre 30 → 120, no 150.
   const datoSent = clampEthyleneDose(Math.round(doseLogical * injectionMultiplier));
 
   return { doseLogical, datoSent, injectionMultiplier };
@@ -80,7 +86,7 @@ export async function resolveEthyleneDoseForDevice(imei, logicalDose) {
 export async function sendEthyleneDoseWithDeviceConfig(imei, logicalDose, sendPhysicalFn) {
   const resolved = await resolveEthyleneDoseForDevice(imei, logicalDose);
   const sendFn = sendPhysicalFn ?? sendEthyleneDoseCommand;
-  const sent = await sendFn(imei, resolved.datoSent);
+  const sent = await sendFn(normalizeDeviceId(imei) || imei, resolved.datoSent);
 
   return {
     ...sent,
@@ -97,9 +103,13 @@ export async function listEthyleneDeviceConfigs() {
 }
 
 export async function upsertEthyleneDeviceConfig(deviceId, injectionMultiplier, updatedBy = null) {
-  const id = String(deviceId || '').trim();
+  const id = normalizeDeviceId(deviceId);
   if (!id) throw new Error('device_id required');
   const multiplier = normalizeMultiplier(injectionMultiplier);
+  // Unifica mayúsculas/minúsculas: borra variantes previas del mismo IMEI.
+  await pool.query(`DELETE FROM app_device_ethylene_config WHERE lower(device_id) = $1 AND device_id <> $1`, [
+    id,
+  ]);
   const { rows } = await pool.query(
     `INSERT INTO app_device_ethylene_config (device_id, injection_multiplier, updated_by, updated_at)
      VALUES ($1, $2, $3, now())
@@ -115,8 +125,8 @@ export async function upsertEthyleneDeviceConfig(deviceId, injectionMultiplier, 
 }
 
 export async function deleteEthyleneDeviceConfig(deviceId) {
-  const id = String(deviceId || '').trim();
+  const id = normalizeDeviceId(deviceId);
   if (!id) throw new Error('device_id required');
-  await pool.query(`DELETE FROM app_device_ethylene_config WHERE device_id = $1`, [id]);
+  await pool.query(`DELETE FROM app_device_ethylene_config WHERE lower(device_id) = $1`, [id]);
   invalidateEthyleneDeviceConfigCache();
 }

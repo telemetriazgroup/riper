@@ -127,9 +127,10 @@ const translations: Record<Language, Record<string, string>> = {
     'log_ctrl_rs485_await_tw': 'RS485: espera 1 min antes del TW',
     'log_ctrl_reason_rs485_batch': 'SET_PPM_* primero; TW separado ≥ 1 min. Validación vía PGet 9918.',
     'log_ctrl_reason_ethylene_rs485':
-      'RS485: lectura {{baseline}} ppm < objetivo {{target}} → RELE inyección {{dato}} s. Cooldown 180 s.',
-    'log_ctrl_ethylene_cooldown': 'RS485: espera post-inyección de etileno',
-    'log_ctrl_reason_ethylene_cooldown': 'Quedan {{seconds}} s del mínimo de 180 s desde la última inyección.',
+      'RS485: lectura {{baseline}} ppm < objetivo {{target}} → RELE inyección {{dato}} s. Evaluación cada 120 s.',
+    'log_ctrl_ethylene_cooldown': 'Espera post-inyección de etileno',
+    'log_ctrl_reason_ethylene_cooldown':
+      'Quedan {{seconds}} s del mínimo de {{minimum}} s desde la última inyección.',
     'log_ctrl_reason_rs485_batch_error': 'Error HTTP {{status}} al llamar la API 9918.',
     'log_ctrl_view_json': 'Ver JSON',
     'log_ctrl_json_title': 'Request / response RS485',
@@ -1927,9 +1928,10 @@ const translations: Record<Language, Record<string, string>> = {
     'log_ctrl_rs485_await_tw': 'RS485: waiting 1 min before TW',
     'log_ctrl_reason_rs485_batch': 'SET_PPM_* first; TW ≥ 1 min later. Validation via 9918 PGet.',
     'log_ctrl_reason_ethylene_rs485':
-      'RS485: reading {{baseline}} ppm < target {{target}} → RELE inject {{dato}} s. 180 s cooldown.',
-    'log_ctrl_ethylene_cooldown': 'RS485: post-injection ethylene wait',
-    'log_ctrl_reason_ethylene_cooldown': '{{seconds}} s left of the 180 s minimum since last injection.',
+      'RS485: reading {{baseline}} ppm < target {{target}} → RELE inject {{dato}} s. Evaluate every 120 s.',
+    'log_ctrl_ethylene_cooldown': 'Post-injection ethylene wait',
+    'log_ctrl_reason_ethylene_cooldown':
+      '{{seconds}} s left of the {{minimum}} s minimum since last injection.',
     'log_ctrl_reason_rs485_batch_error': 'HTTP {{status}} error calling the 9918 API.',
     'log_ctrl_view_json': 'View JSON',
     'log_ctrl_json_title': 'RS485 request / response',
