@@ -392,6 +392,9 @@ export const CreateProcessForm: React.FC<CreateProcessFormProps> = ({ onCancel, 
         volume_m3: volumeM3,
       },
       deviceId,
+      ...(selectedDevice?.madurador?.identificador_empresa
+        ? { fleetIdentificador: String(selectedDevice.madurador.identificador_empresa).trim() }
+        : {}),
       recipe: activeRecipe,
       start: startNow ? { mode: 'now' as const } : { mode: 'scheduled' as const, at: scheduledStart },
       scheduleSummary: {

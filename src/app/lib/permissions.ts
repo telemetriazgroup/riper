@@ -2,7 +2,7 @@ import { getStoredUser } from '@/app/lib/auth';
 import { isGourmetSession } from '@/app/lib/gourmet';
 import { isBraedtControlSuspended } from '@/app/lib/fleetDemo';
 
-/** Reglas de rol: Visualizador sólo lectura; Operador sin recetas ni nuevo seguimiento; Administrador escritura recetas y nuevos seguimientos. */
+/** Reglas de rol: Visualizador sólo lectura; Operador puede crear seguimientos (no editar recetas); Admin/superadmin escritura completa. */
 
 export function getAppRole(): string | undefined {
   return getStoredUser()?.role;
@@ -22,10 +22,11 @@ export function isViewer(): boolean {
   return getAppRole() === 'viewer';
 }
 
+/** Crear seguimiento de maduración: operador, admin y superadmin. */
 export function canCreateRipeningProcess(): boolean {
   if (isBraedtControlSuspended()) return false;
   const r = getAppRole();
-  return r === 'admin' || r === 'superadmin';
+  return r === 'operator' || r === 'admin' || r === 'superadmin';
 }
 
 export function canCancelRipeningTracking(): boolean {

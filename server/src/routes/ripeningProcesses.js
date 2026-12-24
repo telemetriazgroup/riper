@@ -13,7 +13,6 @@ import {
   assertDeviceInFleetScope,
   filterControlOrProcessRows,
   resolveFleetScope,
-  deviceIdInFleetScope,
 } from '../fleetScope.js';
 import { isBraedtControlSuspended } from '../braedtFleet.js';
 import { gourmetLinkedDeviceIds } from '../gourmetFleet.js';
@@ -27,6 +26,7 @@ import {
   recalcScheduleAfterPayloadEdit,
 } from '../ripeningSchedule.js';
 import { applyReactivationToPayload, buildClosureSnapshot } from '../ripeningReactivation.js';
+import { getRegistryDevice } from '../deviceRegistry.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const UPLOAD_ROOT = path.join(__dirname, '..', '..', process.env.UPLOAD_DIR || 'uploads');
@@ -143,23 +143,15 @@ async function fetchProcessById(rawId, res, req = null) {
   const row = rows[0];
   if (req?.user && req.user.role !== 'superadmin') {
     const scope = await resolveFleetScope(req);
-    const deviceId = String((row.payload || {}).deviceId || '').trim();
-    if (scope.type === 'pinned' || scope.type === 'ident') {
-      if (!deviceIdInFleetScope(deviceId, scope)) {
-        res.status(403).json({ error: 'forbidden', message: 'process not in fleet scope' });
-        return null;
-      }
-    } else if (scope.type === 'company' || scope.type === 'self') {
-      const filtered = await filterControlOrProcessRows(
-        [row],
-        (r) => (r.payload || {}).deviceId,
-        (r) => r.user_id,
-        scope
-      );
-      if (!filtered.length) {
-        res.status(403).json({ error: 'forbidden', message: 'process not in fleet scope' });
-        return null;
-      }
+    const filtered = await filterControlOrProcessRows(
+      [row],
+      (r) => (r.payload || {}).deviceId,
+      (r) => r.user_id,
+      scope
+    );
+    if (!filtered.length) {
+      res.status(403).json({ error: 'forbidden', message: 'process not in fleet scope' });
+      return null;
     }
   }
   return row;
@@ -421,7 +413,7 @@ ripeningProcessesRouter.get('/:id', async (req, res) => {
 
 ripeningProcessesRouter.post(
   '/',
-  requireAdmin,
+  requireOperatorPlus,
   stagingDirMiddleware,
   upload.array('evidence', 24),
   async (req, res) => {
@@ -460,12 +452,15 @@ ripeningProcessesRouter.post(
     }
     const replaceActive = data.replaceActiveProcess === true;
     const deviceId = String(data.deviceId || '').trim();
+    let createScope = null;
     if (deviceId) {
-      const scopeOk = await assertDeviceInFleetScope(req, res, deviceId);
-      if (!scopeOk) {
+      createScope = await assertDeviceInFleetScope(req, res, deviceId);
+      if (!createScope) {
         cleanupStaging();
         return;
       }
+    } else {
+      createScope = await resolveFleetScope(req);
     }
     if (isBraedtControlSuspended(req.user?.email)) {
       cleanupStaging();
@@ -476,6 +471,41 @@ ripeningProcessesRouter.post(
     }
     const dataToStore = { ...data };
     delete dataToStore.replaceActiveProcess;
+
+    /** Sello de flota: cliente / registry / identificador del creador (peers ven el seguimiento). */
+    let fleetIdentificador =
+      data.fleetIdentificador != null && String(data.fleetIdentificador).trim()
+        ? String(data.fleetIdentificador).trim()
+        : null;
+    if (!fleetIdentificador && deviceId) {
+      try {
+        const reg = await getRegistryDevice(deviceId);
+        const fromReg = reg?.empresa_identificador;
+        if (fromReg != null && String(fromReg).trim()) {
+          fleetIdentificador = String(fromReg).trim();
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    if (!fleetIdentificador && createScope?.type === 'ident') {
+      fleetIdentificador = String(createScope.identificador || '').trim() || null;
+    }
+    delete dataToStore.fleetIdentificador;
+
+    if (deviceId && fleetIdentificador) {
+      try {
+        await pool.query(
+          `UPDATE app_device_registry
+              SET empresa_identificador = COALESCE(NULLIF(trim(empresa_identificador), ''), $2),
+                  updated_at = now()
+            WHERE device_id = $1`,
+          [deviceId, fleetIdentificador]
+        );
+      } catch {
+        /* registry puede no existir aún */
+      }
+    }
 
     const displayName = String(data.name || 'Proceso').trim().slice(0, 500);
     const userLabel = await getUserName(req.user.id);
@@ -496,13 +526,14 @@ ripeningProcessesRouter.post(
           'superseded_by_tracking'
         );
 
+        const linkedIds = linkedDeviceIdsForProcess(deviceId);
         const { rows: actives } = await client.query(
-          `SELECT id, display_name, payload FROM app_ripening_processes
-           WHERE user_id = $1::uuid AND deleted_at IS NULL
+          `SELECT id, display_name, payload, user_id FROM app_ripening_processes
+           WHERE deleted_at IS NULL
              AND status IN ('active', 'paused')
-             AND (payload->>'deviceId') = $2
+             AND (payload->>'deviceId') = ANY($1::text[])
            FOR UPDATE`,
-          [req.user.id, deviceId]
+          [linkedIds.length ? linkedIds : [deviceId]]
         );
         if (actives.length) {
           if (!replaceActive) {
@@ -512,7 +543,7 @@ ripeningProcessesRouter.post(
             const p = ex.payload || {};
             return res.status(409).json({
               error: 'device_active_process',
-              message: 'device already has an active process for this user',
+              message: 'device already has an active process',
               existing: {
                 id: ex.id,
                 display_name: ex.display_name,
@@ -533,18 +564,17 @@ ripeningProcessesRouter.post(
                    $2::jsonb,
                    true
                  )
-             WHERE user_id = $1::uuid AND deleted_at IS NULL
+             WHERE deleted_at IS NULL
                AND status IN ('active', 'paused')
-               AND (payload->>'deviceId') = $3`,
+               AND (payload->>'deviceId') = ANY($1::text[])`,
             [
-              req.user.id,
+              linkedIds.length ? linkedIds : [deviceId],
               {
                 at: new Date().toISOString(),
                 reason: 'replaced_by_new_process_same_device',
                 byUserId: req.user.id,
                 byEmail: req.user.email || null,
               },
-              deviceId,
             ]
           );
           replacedProcessId = actives[0].id;
@@ -560,6 +590,7 @@ ripeningProcessesRouter.post(
           displayName,
           JSON.stringify({
             ...dataToStore,
+            ...(fleetIdentificador ? { fleetIdentificador } : {}),
             scheduleSummary: ensurePlannedDurationOnCreate(dataToStore),
             _createdBy: { at: new Date().toISOString() },
           }),
