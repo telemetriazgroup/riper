@@ -1121,7 +1121,7 @@ export function summarizeProcessEventParts(
   if (action === 'ethylene_inject_cooldown') {
     const rem = Math.ceil(Number(ev.remainingMs ?? detail.remainingMs ?? 0) / 1000);
     const minCooldown = Math.round(Number(ev.cooldownMs ?? detail.cooldownMs ?? 0) / 1000);
-    const fallback = minCd > 0 ? minCd : 180;
+    const fallback = minCooldown > 0 ? minCooldown : 180;
     return {
       kind,
       description: t('log_ctrl_ethylene_cooldown'),
