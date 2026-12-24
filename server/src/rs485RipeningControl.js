@@ -29,6 +29,16 @@ export const RS485_SETPOINT_TOL_TEMP = 0.35;
 export const RS485_SETPOINT_TOL_HUM = 2;
 export const RS485_SETPOINT_TOL_CO2 = 0.35;
 
+/**
+ * PGet a veces reporta humedad SP = 1% (dato mal sensado / no válido).
+ * No debe bloquear etileno ni reenviar TW en bucle.
+ */
+export function isBogusRs485HumiditySp(value) {
+  if (value == null || value === '') return false;
+  const n = Number(value);
+  return Number.isFinite(n) && Math.round(n) === 1;
+}
+
 function nowIso() {
   return new Date().toISOString();
 }
@@ -243,9 +253,18 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
   const actualCo2 = actual.co2Sp;
   const ethyleneRaw = actual.ethyleneNow;
 
+  const humSpBogus = isBogusRs485HumiditySp(actualHum);
+  const humTwAlreadySent = Boolean(next.rs485HumTwSentAt);
+  // HR=1 → mal sensado: en rango. Tras un TW de humedad, no volver a exigir HR.
+  const humMatched = valuesMatch(actualHum, humTarget, RS485_SETPOINT_TOL_HUM);
+  const humOk =
+    humTarget == null ||
+    humSpBogus ||
+    humTwAlreadySent ||
+    humMatched;
+
   const tempOk =
     tempTarget == null || valuesMatch(actualTemp, tempTarget, RS485_SETPOINT_TOL_TEMP);
-  const humOk = humTarget == null || valuesMatch(actualHum, humTarget, RS485_SETPOINT_TOL_HUM);
   const co2Ok = co2Target == null || valuesMatch(actualCo2, co2Target, RS485_SETPOINT_TOL_CO2);
   const setpointsOk = tempOk && humOk && co2Ok;
 
@@ -271,13 +290,20 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
       co2Reading: actual.co2Reading,
     },
     ok: { temp: tempOk, hum: humOk, co2: co2Ok },
+    humSpBogus,
+    humTwAlreadySent,
     analysisEs: pgetLoad.ok
-      ? `PGet: T° ${actualTemp ?? '—'} (obj. ${tempTarget ?? '—'}), HR ${actualHum ?? '—'} (${humTarget ?? '—'}), CO₂ ${actualCo2 ?? '—'} (${co2Target ?? '—'}), C₂H₄ ${ethyleneRaw ?? '—'}.`
+      ? `PGet: T° ${actualTemp ?? '—'} (obj. ${tempTarget ?? '—'}), HR ${actualHum ?? '—'}${humSpBogus ? ' [mal sensado→OK]' : ''} (${humTarget ?? '—'}), CO₂ ${actualCo2 ?? '—'} (${co2Target ?? '—'}), C₂H₄ ${ethyleneRaw ?? '—'}.`
       : `RS485: no se pudo leer PGet (${pgetLoad.error || 'error'}); se asume desvío hasta tener lectura.`,
   });
 
   const needTemp = !tempOk && tempTarget != null;
-  const needHum = !humOk && humTarget != null;
+  // Humedad: como máximo un ajuste TW; si SP=1 no reenviar.
+  const needHum =
+    humTarget != null &&
+    !humTwAlreadySent &&
+    !humSpBogus &&
+    !humMatched;
   const needCo2 = !co2Ok && co2Target != null;
   const includeRipenerRun = !next.rs485RipenerArmed;
   const needTw = needTemp || needHum || needCo2 || includeRipenerRun;
@@ -302,13 +328,15 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
 
   // ——— Fase 2: TW (solo lo que falte; nunca mezclar con SET_PPM_*) ———
   if (needTw && (needTemp || needHum || needCo2 || includeRipenerRun)) {
+    // Primera TW: incluir humedad una sola vez si hay objetivo (salvo SP=1 mal sensado).
+    const includeHumThisBatch =
+      needHum || (twNeverSent && humTarget != null && !humTwAlreadySent && !humSpBogus);
     const commands = buildRs485TwCommands({
       tempTarget,
       humTarget,
       co2Target,
-      // Primera aplicación tras el minuto: enviar todos los setpoints definidos.
       needTemp: needTemp || (twNeverSent && tempTarget != null),
-      needHum: needHum || (twNeverSent && humTarget != null),
+      needHum: includeHumThisBatch,
       needCo2: needCo2 || (twNeverSent && co2Target != null),
       includeRipenerRun,
     });
@@ -329,7 +357,7 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
           action: 'rs485_send_tw_batch',
           channel: 'rs485_madurador',
           commands,
-          missing: { temp: needTemp, hum: needHum, co2: needCo2 },
+          missing: { temp: needTemp, hum: includeHumThisBatch, co2: needCo2 },
           includeRipenerRun,
           // Lectura PGet al momento del envío (columnas bitácora).
           temp: actualTemp,
@@ -350,6 +378,7 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
           analysisEs:
             'RS485: lote TW enviado (separado de SET_PPM_* por ≥ 1 min)' +
             (includeRipenerRun ? ' + RIPENER_RUN' : '') +
+            (includeHumThisBatch ? ' (HR una sola vez)' : '') +
             `. PGet antes: T° ${actualTemp ?? '—'}, HR ${actualHum ?? '—'}, CO₂ ${actualCo2 ?? '—'}.`,
         });
         if (includeRipenerRun) {
@@ -362,10 +391,18 @@ export async function tickRs485Ripening(ctx, params, auto, { patchAutomation }) 
         next = {
           ...next,
           rs485TwSentAt: nowIso(),
+          ...(includeHumThisBatch ? { rs485HumTwSentAt: nowIso() } : {}),
           rs485LastSetpointBatchAt: nowIso(),
           setpointBatchAttempts: (Number(next.setpointBatchAttempts) || 0) + 1,
-          phase: 'verify_tw',
-          nextActionAt: msFromNow(RS485_SETPOINT_VERIFY_MS),
+          // Si solo faltaba HR mal sensada / ya enviada, pasar a etileno pronto.
+          phase: setpointsOk || (tempOk && co2Ok && (humOk || includeHumThisBatch))
+            ? 'ethylene'
+            : 'verify_tw',
+          nextActionAt: msFromNow(
+            tempOk && co2Ok && (humOk || includeHumThisBatch)
+              ? RS485_ETHYLENE_MONITOR_MS
+              : RS485_SETPOINT_VERIFY_MS
+          ),
         };
       } catch (e) {
         events.push({
